@@ -1,7 +1,7 @@
 """Studio previews of the exact FNM buffers embedded in the game, not mockups.
 
 blender -b --factory-startup -P tools/assetgen/render_assets.py -- characters
-Boards: characters, weapons, vehicles. PNGs go to docs/screenshots/.
+Boards: characters, costumes, weapons, vehicles, environment. PNGs go to docs/screenshots/.
 """
 from pathlib import Path
 import math
@@ -9,6 +9,8 @@ import struct
 import sys
 import bpy
 from mathutils import Matrix, Vector
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import costume_models
 
 ROOT = Path(__file__).resolve().parents[2]
 MESHES = ROOT / 'assets' / 'cartoon' / 'meshes'
@@ -80,7 +82,33 @@ def character(x, palette, hair):
             mesh(name, base @ tr((side*.105,y,0)), color)
 
 
-if BOARD == 'characters':
+def costume(x, name, turn=-.15):
+    """A costume kit in its menu palette, with the classic parts it keeps."""
+    kit, palette = costume_models.KITS[name], costume_models.PRESETS[name]
+    base = tr((x, 0, 0)) @ Matrix.Rotation(turn, 4, 'Y')
+    part = lambda classic: kit.get(classic, classic)
+    style, hair = palette['hair']
+    for piece, y, color in [('CharTorso',.93,'shirt'),('CharTrim',.93,'accent'),('CharPelvis',.93,'pants'),
+                            ('CharBackpack',.93,'backpack'),('CharHead',1.505,'skin'),('Headgear',1.505,'headgear')]:
+        mesh(part(piece), base @ tr((0,y,0)), palette[color])
+    if style:
+        mesh('Hair%d' % style, base @ tr((0,1.505,0)), hair)
+    for side in (-1,1):
+        for piece, y, color in [('CharArmUp',1.43,'shirt'),('CharArmLow',1.14,'shirt'),('CharHand',.87,'skin')]:
+            mesh(part(piece), base @ tr((side*.25,y,0)), palette[color])
+        for piece, y, color in [('CharLegUp',.9,'pants'),('CharLegLow',.47,'pants'),('CharBoot',.07,'boots')]:
+            mesh(part(piece), base @ tr((side*.105,y,0)), palette[color])
+
+
+if BOARD == 'costumes':
+    for i, name in enumerate(costume_models.KITS):
+        costume((i-1.5)*1.15, name)
+    camera_pos, focus, scale = (3,9,3.7), (0,0,1.0), 5.75
+elif BOARD == 'costumes-back':
+    for i, name in enumerate(costume_models.KITS):
+        costume((i-1.5)*1.15, name, math.pi-.35)
+    camera_pos, focus, scale = (3,9,3.7), (0,0,1.0), 5.75
+elif BOARD == 'characters':
     palettes = [(0x287e78,0xd7b44e,0x696d4b,0xc98f67,0x302820,0xb96140), (0x56715a,0xc99b65,0x38464c,0x9c6a45,0x242526,0xd2ac6b), (0x506d9b,0xe8dcc0,0x394657,0xe8b48a,0x704c29,0xc98242), (0xb54b57,0xe3bd78,0x343d4b,0xc98f67,0x302820,0x495c6b)]
     for i, palette in enumerate(palettes):
         character((i-1.5)*1.15, palette, ['Hair1','Hair2','Hair3','Hair1'][i])
@@ -104,7 +132,7 @@ elif BOARD == 'environment':
         mesh(name,tr(((i%4-1.5)*3.8,0,(i//4)*4.7)),0xe1e5e7)
     camera_pos, focus, scale = (13,20,15), (0,-2,1), 19
 else:
-    raise ValueError('choose characters, weapons, vehicles or environment')
+    raise ValueError('choose characters, costumes, costumes-back, weapons, vehicles or environment')
 
 scene = bpy.context.scene
 scene.render.engine = 'BLENDER_EEVEE'

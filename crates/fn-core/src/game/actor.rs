@@ -56,11 +56,19 @@ pub struct Outfit {
     pub backpack: Vec3,
     pub glider: Vec3,
     pub accent: Vec3,
+    /// 0 the classic adventurer; 1 Comet, 2 Rivet, 3 Echo, 4 Mirage swap in their own parts (see `rig::part_model`)
+    pub kit: u8,
 }
 
+/// Costume kits a random outfit can draw (0 is the classic adventurer).
+pub const KITS: u8 = 5;
+
 impl Outfit {
-    /// Original art-directed palettes: the Scout follows the supplied visual reference.
+    /// Original art-directed palettes: the Scout follows the supplied visual reference; 4-7 are the costume kits.
     pub fn preset(index: u8) -> Outfit {
+        if (4..8).contains(&index) {
+            return Outfit::costume(index - 3);
+        }
         let (shirt, accent, pants, backpack, skin, hair, hair_style) = match index {
             1 => (
                 0x56715a, 0xc99b65, 0x38464c, 0xd2ac6b, 0x9c6a45, 0x302820, 3,
@@ -88,6 +96,32 @@ impl Outfit {
             headgear: 0,
             headgear_color: color(accent),
             glider: color(shirt),
+            kit: 0,
+        }
+    }
+
+    /// The menu palette of costume kit 1-4, as tools/assetgen/costume_models.py PRESETS exports it.
+    fn costume(kit: u8) -> Outfit {
+        let (shirt, accent, pants, backpack, skin, hair, hair_style, boots, headgear) = match kit {
+            1 => (0xf1eee6, 0x2f5fb8, 0xe4e0d8, 0xd9dce2, 0xe8b48a, 0x5a3a1e, 0, 0xf4f1ea, 0xf1eee6),
+            2 => (0x7b5236, 0xc23b2e, 0x4a4d52, 0x5b7a5f, 0xc98f67, 0x24252c, 0, 0x3c3530, 0x8d9aa4),
+            3 => (0x7b4fd6, 0x6a42c0, 0x2e3440, 0x22262e, 0x9c6a45, 0x1d1d22, 1, 0xf1f1ee, 0xf2c94c),
+            _ => (0x4f7f86, 0xc7512f, 0x6b5a3a, 0x8a5a33, 0xc98f67, 0x302820, 3, 0x7a5236, 0x5a3a24),
+        };
+        let color = crate::mesh::hex;
+        Outfit {
+            shirt: color(shirt),
+            accent: color(accent),
+            pants: color(pants),
+            backpack: color(backpack),
+            skin: color(skin),
+            hair: color(hair),
+            hair_style,
+            boots: color(boots),
+            headgear: 0,
+            headgear_color: color(headgear),
+            glider: color(if kit == 1 { 0xf07a2a } else { accent }),
+            kit,
         }
     }
 
@@ -98,6 +132,10 @@ impl Outfit {
         let pants = [0x2d3a52u32, 0x3b3b44, 0x6b5a3a, 0x24424a, 0x4a2f4e, 0x1f2a36];
         let boots = [0x23232a, 0x5a3b24, 0xdddddd];
         let shirt = vivid(rng);
+        // Half the field wears one of the costume kits. The pick comes from the shirt colour rather than another
+        // draw, so every other random choice made from this generator (in multiplayer too) stays the same.
+        let roll = (shirt.x * 997.0 + shirt.y * 631.0 + shirt.z * 389.0).fract();
+        let kit = if roll < 0.5 { 0 } else { 1 + ((roll - 0.5) * 2.0 * (KITS - 1) as f32) as u8 % (KITS - 1) };
         Outfit {
             skin: crate::mesh::hex(*rng.pick(&skins)),
             shirt,
@@ -110,6 +148,7 @@ impl Outfit {
             backpack: vivid(rng),
             glider: vivid(rng),
             accent: vivid(rng),
+            kit,
         }
     }
 }

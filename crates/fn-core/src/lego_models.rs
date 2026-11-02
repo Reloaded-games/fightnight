@@ -12,7 +12,8 @@ use std::f32::consts::FRAC_PI_2;
 pub fn mapped_mesh(id: MeshId, mode: GameMode) -> MeshId {
     if mode != GameMode::Lego { return id; }
     use MeshId::*;
-    match id {
+    // costume kits wear the brick figure's classic parts
+    match id.costume_part() {
         CharTorso => LegoTorso, CharTrim => LegoTrim, CharPelvis => LegoPelvis,
         CharHead => LegoHead, CharArmUp => LegoArmUp, CharArmLow => LegoArmLow,
         CharHand => LegoHand, CharLegUp => LegoLegUp, CharLegLow => LegoLegLow,
@@ -55,7 +56,7 @@ pub fn original_mesh(id: MeshId) -> MeshId {
         LegoBush => Bush0, LegoRock => Rock0, LegoGrass => GrassTuft,
         LegoFlowers => FlowerClump, LegoStump => Stump, LegoCrate => Crate,
         LegoBarrel => Barrel, LegoHay => HayBale,
-        _ => id,
+        _ => id.costume_part(),
     }
 }
 
@@ -337,6 +338,9 @@ mod tests {
         assert_eq!(mapped_mesh(MeshId::CharTorso, GameMode::BattleRoyale), MeshId::CharTorso);
         assert_eq!(mapped_mesh(MeshId::CharTorso, GameMode::ZeroBuild), MeshId::CharTorso);
         assert_eq!(mapped_mesh(MeshId::CharTorso, GameMode::Lego), MeshId::LegoTorso);
+        assert_eq!(mapped_mesh(MeshId::RivetHelm, GameMode::Lego), MeshId::LegoHat);
+        assert_eq!(mapped_mesh(MeshId::EchoBoot, GameMode::BattleRoyale), MeshId::EchoBoot);
+        assert_eq!(original_mesh(MeshId::MiragePack), MeshId::CharBackpack);
         assert_eq!(original_mesh(MeshId::LegoWall), MeshId::PieceWall);
         for id in [MeshId::Pine2, MeshId::Pine3, MeshId::Oak2, MeshId::Oak3, MeshId::Birch2, MeshId::Birch3, MeshId::Bush2, MeshId::Bush3] {
             assert_eq!(mapped_mesh(id, GameMode::BattleRoyale), id);

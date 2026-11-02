@@ -48,6 +48,7 @@ fn main() -> io::Result<()> {
             "brick"
         } else if name.starts_with("Char")
             || name.starts_with("Hair")
+            || id.costume_part() != id
             || ["Cap", "Beanie", "Helmet", "Hat"].contains(&name.as_str())
         {
             "character-parts"

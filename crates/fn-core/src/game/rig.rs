@@ -151,11 +151,52 @@ fn hair_mesh(style: u8) -> Option<MeshId> {
     }
 }
 
+/// The mesh a character draws for the classic part `part`: its costume kit's own piece where the kit has one.
+pub fn part_model(o: &Outfit, part: MeshId) -> MeshId {
+    use MeshId::*;
+    match (o.kit, part) {
+        (1, CharTorso) => CometTorso,
+        (1, CharTrim) => CometTrim,
+        (1, CharArmUp) => CometArmUp,
+        (1, CharBoot) => CometBoot,
+        (1, CharBackpack) => CometPack,
+        (2, CharTorso) => RivetTorso,
+        (2, CharTrim) => RivetTrim,
+        (2, CharArmUp) => RivetArmUp,
+        (2, CharPelvis) => RivetPelvis,
+        (2, CharLegLow) => RivetShin,
+        (2, CharBackpack) => RivetPack,
+        (3, CharTorso) => EchoTorso,
+        (3, CharTrim) => EchoTrim,
+        (3, CharLegUp) => EchoLegUp,
+        (3, CharBoot) => EchoBoot,
+        (3, CharBackpack) => EchoPack,
+        (4, CharTorso) => MirageTorso,
+        (4, CharTrim) => MirageTrim,
+        (4, CharArmUp) => MirageArmUp,
+        (4, CharArmLow) => MirageArmLow,
+        (4, CharBoot) => MirageBoot,
+        (4, CharBackpack) => MiragePack,
+        _ => part,
+    }
+}
+
 pub fn hair_model(o: &Outfit) -> Option<MeshId> {
+    // the space helmet and the bucket helm close round the whole head
+    if matches!(o.kit, 1 | 2) {
+        return None;
+    }
     hair_mesh(o.hair_style)
 }
 
 pub fn headgear_model(o: &Outfit) -> Option<MeshId> {
+    match o.kit {
+        1 => return Some(MeshId::CometHelmet),
+        2 => return Some(MeshId::RivetHelm),
+        3 => return Some(MeshId::EchoPhones),
+        4 => return Some(MeshId::MirageGoggles),
+        _ => {}
+    }
     match o.headgear {
         1 => Some(MeshId::Cap),
         2 => Some(MeshId::Beanie),
@@ -726,6 +767,35 @@ mod tests {
     use crate::meshlib::build_mesh;
     use crate::rng::Rng;
     use std::f32::consts::TAU;
+
+    #[test]
+    fn costume_kits_swap_only_their_own_parts() {
+        use MeshId::*;
+        let parts = [CharTorso, CharTrim, CharPelvis, CharHead, CharArmUp, CharArmLow, CharHand, CharLegUp, CharLegLow, CharBoot, CharBackpack];
+        for (index, kit) in (4..8).zip(1..) {
+            let o = Outfit::preset(index);
+            assert_eq!(o.kit, kit);
+            let mut swapped = 0;
+            for part in parts {
+                let mesh = part_model(&o, part);
+                // the renderer, its shadows and LEGO mode all see a costume piece as the part it stands in for
+                assert_eq!(mesh.costume_part(), part, "kit {kit}: {mesh:?} drawn as {part:?}");
+                swapped += (mesh != part) as u32;
+            }
+            assert!(swapped >= 5, "kit {kit} swaps {swapped} parts");
+            assert_eq!(headgear_model(&o).map(MeshId::costume_part), Some(Cap));
+            assert_eq!(part_model(&o, CharHead), CharHead);
+        }
+        assert_eq!(part_model(&Outfit::preset(0), CharTorso), CharTorso);
+        // about half of the bots wear a kit, and every kit turns up
+        let mut rng = Rng::new(11);
+        let mut seen = [0; 5];
+        for _ in 0..400 {
+            seen[Outfit::random(&mut rng).kit as usize] += 1;
+        }
+        assert!((140..260).contains(&seen[0]), "{seen:?}");
+        assert!(seen[1..].iter().all(|&n| n > 25), "{seen:?}");
+    }
 
     fn actor() -> Actor {
         let mut rng = Rng::new(3);

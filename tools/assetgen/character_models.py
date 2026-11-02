@@ -7,26 +7,11 @@ The small clothing assemblies remain rigid so gameplay weapon IK still works.
 import math
 
 
-def build(api):
+def sculpt_tools(api):
+    """The surface builders shared by the classic body and the costume kits."""
     bpy, bmesh = api['bpy'], api['bmesh']
     Vector = api['Vector']
-    begin, finish = api['begin'], api['finish_object']
-    box, cylinder, sphere = api['box'], api['cylinder'], api['sphere']
-    material = api['material']
-    cloth, accent, pants = api['CLOTH'], api['TRIM'], api['PANTS']
-    skin, hair = api['SKIN'], api['HAIR']
-    dark, strap, steel = api['DARK'], api['STRAP'], api['STEEL']
-    white, black = api['WHITE'], api['BLACK']
-    seam = material('outfit_woven_shadow', (.69, .75, .73), 11, True)
-    cloth_hi = material('outfit_fold_highlight', (.99, .99, .98), 11, True)
-    pant_shadow = material('trouser_fold_shadow', (.69, .74, .69), 11, True)
-    skin_shadow = material('skin_sculpt_shadow', (.80, .66, .61), 10, True)
-    lip = material('natural_lip_recolor', (.73, .49, .47), 10, True)
-    hair_shadow = material('hair_sculpt_shadow', (.61, .57, .53), 0, True)
-    hair_hi = material('hair_sculpt_highlight', (.99, .94, .87), 0, True)
-    boot_mat = material('boot_recolor', (.89, .91, .90), 11, True)
-    glove = material('fingerless_glove', 0x34403e, 11)
-    iris = material('character_iris', 0x526358)
+    finish = api['finish_object']
 
     def mesh(verts, faces, mat, smooth=True):
         data = bpy.data.meshes.new('sculpted_character_surface')
@@ -102,6 +87,29 @@ def build(api):
             faces.append((i, count+i, count+n, n))
         faces.append(tuple(count+i for i in reversed(range(count))))
         return mesh(verts, faces, mat, smooth)
+
+    return mesh, form, tube, patch
+
+
+def build(api):
+    begin = api['begin']
+    box, cylinder, sphere = api['box'], api['cylinder'], api['sphere']
+    material = api['material']
+    cloth, accent, pants = api['CLOTH'], api['TRIM'], api['PANTS']
+    skin, hair = api['SKIN'], api['HAIR']
+    dark, strap, steel = api['DARK'], api['STRAP'], api['STEEL']
+    white, black = api['WHITE'], api['BLACK']
+    seam = material('outfit_woven_shadow', (.69, .75, .73), 11, True)
+    cloth_hi = material('outfit_fold_highlight', (.99, .99, .98), 11, True)
+    pant_shadow = material('trouser_fold_shadow', (.69, .74, .69), 11, True)
+    skin_shadow = material('skin_sculpt_shadow', (.80, .66, .61), 10, True)
+    lip = material('natural_lip_recolor', (.73, .49, .47), 10, True)
+    hair_shadow = material('hair_sculpt_shadow', (.61, .57, .53), 0, True)
+    hair_hi = material('hair_sculpt_highlight', (.99, .94, .87), 0, True)
+    boot_mat = material('boot_recolor', (.89, .91, .90), 11, True)
+    glove = material('fingerless_glove', 0x34403e, 11)
+    iris = material('character_iris', 0x526358)
+    mesh, form, tube, patch = sculpt_tools(api)
 
     begin('CharTorso')
     form([

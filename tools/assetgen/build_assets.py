@@ -14,6 +14,7 @@ import struct
 import sys
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import character_models
+import costume_models
 import character_animations
 import weapon_models
 import vehicle_models
@@ -302,30 +303,6 @@ def make_rig():
         if parent:
             bone.parent=rig.data.edit_bones[parent]
     bpy.ops.object.mode_set(mode='OBJECT')
-    objects=[]
-    for bone_name,(mesh_name,head,_,_) in bindings.items():
-        for original in groups[mesh_name]:
-            obj=original.copy()
-            obj.data=original.data.copy()
-            bpy.context.collection.objects.link(obj)
-            obj.parent=rig
-            obj.hide_set(False);obj.hide_render=False
-            obj.matrix_world=Matrix.Translation(TO_BLENDER@Vector(head))@original.matrix_world
-            obj.name=bone_name+'_'+original.name
-            obj.vertex_groups.new(name=bone_name).add(list(range(len(obj.data.vertices))),1,'REPLACE')
-            arm=obj.modifiers.new('Rig','ARMATURE')
-            arm.object=rig
-            objects.append(obj)
-    for mesh_name,bone_name,head in [('CharTrim','torso',(0,.93,0)),('Hair1','head',(0,1.505,0))]:
-        for original in groups[mesh_name]:
-            obj=original.copy();obj.data=original.data.copy()
-            bpy.context.collection.objects.link(obj)
-            obj.parent=rig
-            obj.hide_set(False);obj.hide_render=False
-            obj.matrix_world=Matrix.Translation(TO_BLENDER@Vector(head))@original.matrix_world
-            obj.vertex_groups.new(name=bone_name).add(list(range(len(obj.data.vertices))),1,'REPLACE')
-            obj.modifiers.new('Rig','ARMATURE').object=rig
-            objects.append(obj)
     rig.animation_data_create()
     bpy.context.scene.render.fps=30
     for clip,duration in character_animations.CLIPS:
@@ -354,25 +331,57 @@ def make_rig():
     for bone in rig.pose.bones:
         bone.rotation_euler=(0,0,0);bone.location=(0,0,0)
     bpy.context.scene.frame_set(1)
-    return rig,objects
+    return rig,bindings
 
-def export_roster(rig,objects):
-    palettes={
-        'scout':{'CharTorso':0x287e78,'CharTrim':0xd7b44e,'CharPelvis':0x696d4b,'CharArmUp':0x287e78,'CharArmLow':0x287e78,'CharLegUp':0x696d4b,'CharLegLow':0x696d4b,'CharBackpack':0xb96140},
-        'ranger':{'CharTorso':0x56715a,'CharTrim':0xc99b65,'CharPelvis':0x38464c,'CharBackpack':0xd2ac6b,'CharHead':0x9c6a45,'CharHand':0x9c6a45},
-        'pilot':{'CharTorso':0x506d9b,'CharTrim':0xe8dcc0,'CharPelvis':0x394657,'CharBackpack':0xc98242,'CharHead':0xe8b48a,'CharHand':0xe8b48a,'Hair1':0x704c29},
-        'vanguard':{'CharTorso':0xb54b57,'CharTrim':0xe3bd78,'CharPelvis':0x343d4b,'CharBackpack':0x495c6b},
-    }
-    for name in ['ranger','pilot','vanguard','scout']:
-        palette=palettes[name]
+# Menu palettes, identical to Outfit::preset; hair is (style, colour). The costume kits add theirs.
+CLASSIC={
+    'scout':{'shirt':0x287e78,'accent':0xd7b44e,'pants':0x696d4b,'backpack':0xb96140,'skin':0xc98f67,'hair':(1,0x302820)},
+    'ranger':{'shirt':0x56715a,'accent':0xc99b65,'pants':0x38464c,'backpack':0xd2ac6b,'skin':0x9c6a45,'hair':(3,0x302820)},
+    'pilot':{'shirt':0x506d9b,'accent':0xe8dcc0,'pants':0x394657,'backpack':0xc98242,'skin':0xe8b48a,'hair':(2,0x704c29)},
+    'vanguard':{'shirt':0xb54b57,'accent':0xe3bd78,'pants':0x343d4b,'backpack':0x495c6b,'skin':0xc98f67,'hair':(1,0x24252c)},
+}
+# Which outfit colour tints each part, as the game's Scene::draw_pose does.
+ROLES={'CharTorso':'shirt','CharArmUp':'shirt','CharArmLow':'shirt','CharTrim':'accent','CharPelvis':'pants','CharLegUp':'pants','CharLegLow':'pants','CharBoot':'boots','CharHead':'skin','CharHand':'skin','CharBackpack':'backpack','Hair':'hair','Headgear':'headgear'}
+
+def dress(rig,bindings,name,hair_style,collection):
+    """Weight one roster entry's meshes to the shared rig, with its costume kit's parts swapped in."""
+    kit=costume_models.KITS.get(name,{})
+    parts=[(bone,kit.get(part,part),part,head) for bone,(part,head,_,_) in bindings.items()]
+    parts.append(('torso',kit.get('CharTrim','CharTrim'),'CharTrim',(0,.93,0)))
+    if hair_style:
+        parts.append(('head','Hair%d'%hair_style,'Hair',(0,1.505,0)))
+    if 'Headgear' in kit:
+        parts.append(('head',kit['Headgear'],'Headgear',(0,1.505,0)))
+    objects=[]
+    for bone_name,mesh_name,role,head in parts:
+        for original in groups[mesh_name]:
+            obj=original.copy()
+            obj.data=original.data.copy()
+            collection.objects.link(obj)
+            obj.parent=rig
+            obj.hide_set(False);obj.hide_render=False
+            obj.matrix_world=Matrix.Translation(TO_BLENDER@Vector(head))@original.matrix_world
+            obj.name=name+'_'+bone_name+'_'+original.name
+            obj['palette_role']=ROLES[role]
+            obj.vertex_groups.new(name=bone_name).add(list(range(len(obj.data.vertices))),1,'REPLACE')
+            obj.modifiers.new('Rig','ARMATURE').object=rig
+            objects.append(obj)
+    return objects
+
+def export_roster(rig,bindings):
+    roster={**CLASSIC,**costume_models.PRESETS}
+    for name,palette in roster.items():
+        style,hair=palette['hair']
+        collection=bpy.data.collections.new('Roster_'+name)
+        bpy.context.scene.collection.children.link(collection)
+        objects=dress(rig,bindings,name,style,collection)
         for obj in objects:
             base=obj.data.materials[0]
             if not base.get('engine_tint'):
                 continue
-            original_name=next((key for key in groups if key in obj.name),'CharTorso')
-            fallback='CharTorso' if 'Arm' in original_name else 'CharPelvis' if 'Leg' in original_name else original_name
-            value=palette.get(original_name,palette.get(fallback,0xc98f67 if original_name in ('CharHead','CharHand') else 0x302820 if 'Hair' in original_name else 0x4b4139))
-            m=base.copy();m.name=name+'_'+original_name
+            role=obj['palette_role']
+            value=hair if role=='hair' else palette.get(role,0x4b4139)
+            m=base.copy();m.name=name+'_'+base.name
             color=tuple(a*b for a,b in zip(rgb(value),base['engine_rgb']))
             m.node_tree.nodes.get('Principled BSDF').inputs['Base Color'].default_value=(*map(linear,color),1)
             obj.data.materials[0]=m
@@ -381,7 +390,12 @@ def export_roster(rig,objects):
         for obj in objects:obj.select_set(True)
         bpy.context.view_layer.objects.active=rig
         bpy.ops.export_scene.gltf(filepath=str(OUT/(name+'.glb')),export_format='GLB',use_selection=True,export_animations=True,export_animation_mode='NLA_TRACKS',export_apply=True,export_lights=False,export_cameras=False)
-    return list(palettes)
+        # The .blend opens on the Scout; every other costume is one visibility toggle away.
+        # (Deselect first: hidden objects keep their selection and would leak into the next export.)
+        for obj in objects:obj.select_set(False)
+        bpy.context.view_layer.layer_collection.children[collection.name].hide_viewport=name!='scout'
+        collection.hide_render=name!='scout'
+    return list(roster)
 
 def export_libraries():
     """Named prop assemblies remain independently editable in Blender and glTF."""
@@ -408,21 +422,25 @@ def export_libraries():
 
 def main():
     character_models.build(globals())
+    costume_models.build(globals())
     weapon_models.build(globals())
     vehicle_models.build(globals())
     environment_models.build(globals())
     supplies();foliage()
     stats=export_meshes()
+    if 'meshes-only' in sys.argv[sys.argv.index('--')+1:] if '--' in sys.argv else False:
+        print('MESHES BAKED (meshes-only: GLBs, .blend and manifest left as they were)',flush=True)
+        return
     samples=[motion(i*math.tau/64) for i in range(64)]
     (OUT/'locomotion.fnmotion').write_bytes(struct.pack('<4sI',b'FNA1',64)+b''.join(struct.pack('<6f',*s) for s in samples))
     for objects in groups.values():
         for obj in objects:obj.hide_set(True);obj.hide_render=True
-    rig,objects=make_rig()
-    roster=export_roster(rig,objects)
+    rig,bindings=make_rig()
+    roster=export_roster(rig,bindings)
     export_libraries()
     bpy.context.scene.world.color=(.08,.08,.08)
     bpy.ops.wm.save_as_mainfile(filepath=str(OUT/'fightnight-cartoon.blend'))
-    manifest={'generator':'Blender '+bpy.app.version_string,'cost':0,'style':'original stylized cartoon battle royale','units':'metres, Y up, forward -Z','characters':roster,'animations':[clip for clip,_ in character_animations.CLIPS],'weapons':['AK-47','Pistol','SMG','Pump Shotgun','Bolt Sniper','Rocket Launcher'],'vehicles':['Island Buggy','Island Roadster'],'meshes':stats}
+    manifest={'generator':'Blender '+bpy.app.version_string,'cost':0,'style':'original stylized cartoon battle royale','units':'metres, Y up, forward -Z','characters':roster,'costumes':costume_models.KITS,'animations':[clip for clip,_ in character_animations.CLIPS],'weapons':['AK-47','Pistol','SMG','Pump Shotgun','Bolt Sniper','Rocket Launcher'],'vehicles':['Island Buggy','Island Roadster'],'meshes':stats}
     (OUT/'manifest.json').write_text(json.dumps(manifest,indent=2)+'\n')
     print('ASSET PACK COMPLETE',len(stats),'meshes',flush=True)
 

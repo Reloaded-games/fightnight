@@ -1,5 +1,5 @@
 {
-  "generator": "Blender 5.1.2",
+  "generator": "Blender 5.2.3 LTS",
   "cost": 0,
   "style": "original stylized cartoon battle royale",
   "units": "metres, Y up, forward -Z",
@@ -7,8 +7,48 @@
     "scout",
     "ranger",
     "pilot",
-    "vanguard"
+    "vanguard",
+    "comet",
+    "rivet",
+    "echo",
+    "mirage"
   ],
+  "costumes": {
+    "comet": {
+      "CharTorso": "CometTorso",
+      "CharTrim": "CometTrim",
+      "CharArmUp": "CometArmUp",
+      "CharBoot": "CometBoot",
+      "CharBackpack": "CometPack",
+      "Headgear": "CometHelmet"
+    },
+    "rivet": {
+      "CharTorso": "RivetTorso",
+      "CharTrim": "RivetTrim",
+      "CharArmUp": "RivetArmUp",
+      "CharPelvis": "RivetPelvis",
+      "CharLegLow": "RivetShin",
+      "CharBackpack": "RivetPack",
+      "Headgear": "RivetHelm"
+    },
+    "echo": {
+      "CharTorso": "EchoTorso",
+      "CharTrim": "EchoTrim",
+      "CharLegUp": "EchoLegUp",
+      "CharBoot": "EchoBoot",
+      "CharBackpack": "EchoPack",
+      "Headgear": "EchoPhones"
+    },
+    "mirage": {
+      "CharTorso": "MirageTorso",
+      "CharTrim": "MirageTrim",
+      "CharArmUp": "MirageArmUp",
+      "CharArmLow": "MirageArmLow",
+      "CharBoot": "MirageBoot",
+      "CharBackpack": "MiragePack",
+      "Headgear": "MirageGoggles"
+    }
+  },
   "animations": [
     "Idle",
     "Walk",
@@ -102,6 +142,136 @@
       "vertices": 1884,
       "triangles": 1110,
       "bytes": 73620
+    },
+    "CometTorso": {
+      "vertices": 1598,
+      "triangles": 2520,
+      "bytes": 81388
+    },
+    "CometTrim": {
+      "vertices": 608,
+      "triangles": 1204,
+      "bytes": 33916
+    },
+    "CometArmUp": {
+      "vertices": 794,
+      "triangles": 1576,
+      "bytes": 44332
+    },
+    "CometBoot": {
+      "vertices": 1034,
+      "triangles": 1400,
+      "bytes": 49900
+    },
+    "CometPack": {
+      "vertices": 2268,
+      "triangles": 3188,
+      "bytes": 110844
+    },
+    "CometHelmet": {
+      "vertices": 1280,
+      "triangles": 2520,
+      "bytes": 71212
+    },
+    "RivetTorso": {
+      "vertices": 2552,
+      "triangles": 4928,
+      "bytes": 140812
+    },
+    "RivetTrim": {
+      "vertices": 840,
+      "triangles": 1640,
+      "bytes": 46572
+    },
+    "RivetArmUp": {
+      "vertices": 1032,
+      "triangles": 2024,
+      "bytes": 57324
+    },
+    "RivetPelvis": {
+      "vertices": 1680,
+      "triangles": 1392,
+      "bytes": 70476
+    },
+    "RivetShin": {
+      "vertices": 968,
+      "triangles": 1908,
+      "bytes": 53884
+    },
+    "RivetPack": {
+      "vertices": 1076,
+      "triangles": 1748,
+      "bytes": 55420
+    },
+    "RivetHelm": {
+      "vertices": 1120,
+      "triangles": 2164,
+      "bytes": 61820
+    },
+    "EchoTorso": {
+      "vertices": 730,
+      "triangles": 1302,
+      "bytes": 38996
+    },
+    "EchoTrim": {
+      "vertices": 380,
+      "triangles": 748,
+      "bytes": 21148
+    },
+    "EchoLegUp": {
+      "vertices": 1032,
+      "triangles": 756,
+      "bytes": 42108
+    },
+    "EchoBoot": {
+      "vertices": 1186,
+      "triangles": 1684,
+      "bytes": 58172
+    },
+    "EchoPack": {
+      "vertices": 578,
+      "triangles": 492,
+      "bytes": 24412
+    },
+    "EchoPhones": {
+      "vertices": 502,
+      "triangles": 956,
+      "bytes": 27548
+    },
+    "MirageTorso": {
+      "vertices": 1084,
+      "triangles": 1496,
+      "bytes": 52652
+    },
+    "MirageTrim": {
+      "vertices": 925,
+      "triangles": 1830,
+      "bytes": 51572
+    },
+    "MirageArmUp": {
+      "vertices": 376,
+      "triangles": 736,
+      "bytes": 20876
+    },
+    "MirageArmLow": {
+      "vertices": 544,
+      "triangles": 752,
+      "bytes": 26444
+    },
+    "MirageBoot": {
+      "vertices": 688,
+      "triangles": 1364,
+      "bytes": 38396
+    },
+    "MiragePack": {
+      "vertices": 908,
+      "triangles": 816,
+      "bytes": 38860
+    },
+    "MirageGoggles": {
+      "vertices": 488,
+      "triangles": 948,
+      "bytes": 27004
     },
     "WpnAr": {
       "vertices": 3482,

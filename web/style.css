@@ -74,6 +74,7 @@ h1, h2, h3, .big { font-family: var(--font); font-style: italic; font-weight: 90
 .seg button { font-family: var(--font); font-style: italic; text-transform: uppercase; font-size: 18px; color: #cfe0ff; background: transparent; border: 0; padding: 7px 16px; cursor: pointer; border-right: 1px solid rgba(255,255,255,.2); }
 .seg button:last-child { border-right: 0; }
 .seg button.on { background: var(--yellow); color: var(--ink); }
+#seg-outfit { flex-wrap: wrap; max-width: 520px; }
 .mode-field { flex-direction: column; align-items: stretch; gap: 8px; }
 .modes { display: flex; }
 .modes button { flex: 1; white-space: nowrap; padding: 9px 12px; }

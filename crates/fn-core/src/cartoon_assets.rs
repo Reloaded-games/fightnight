@@ -57,6 +57,32 @@ pub fn mesh(id: MeshId) -> Option<MeshData> {
         HayBale => asset!("HayBale"),
         Barrel => asset!("Barrel"),
         Crate => asset!("Crate"),
+        CometTorso => asset!("CometTorso"),
+        CometTrim => asset!("CometTrim"),
+        CometArmUp => asset!("CometArmUp"),
+        CometBoot => asset!("CometBoot"),
+        CometPack => asset!("CometPack"),
+        CometHelmet => asset!("CometHelmet"),
+        RivetTorso => asset!("RivetTorso"),
+        RivetTrim => asset!("RivetTrim"),
+        RivetArmUp => asset!("RivetArmUp"),
+        RivetPelvis => asset!("RivetPelvis"),
+        RivetShin => asset!("RivetShin"),
+        RivetPack => asset!("RivetPack"),
+        RivetHelm => asset!("RivetHelm"),
+        EchoTorso => asset!("EchoTorso"),
+        EchoTrim => asset!("EchoTrim"),
+        EchoLegUp => asset!("EchoLegUp"),
+        EchoBoot => asset!("EchoBoot"),
+        EchoPack => asset!("EchoPack"),
+        EchoPhones => asset!("EchoPhones"),
+        MirageTorso => asset!("MirageTorso"),
+        MirageTrim => asset!("MirageTrim"),
+        MirageArmUp => asset!("MirageArmUp"),
+        MirageArmLow => asset!("MirageArmLow"),
+        MirageBoot => asset!("MirageBoot"),
+        MiragePack => asset!("MiragePack"),
+        MirageGoggles => asset!("MirageGoggles"),
         _ => return None,
     };
     Some(decode(bytes))
@@ -137,7 +163,7 @@ mod tests {
                 );
             }
         }
-        assert_eq!(count, 45, "an exported mesh was omitted from the runtime");
+        assert_eq!(count, 71, "an exported mesh was omitted from the runtime");
     }
 
     #[test]

@@ -594,9 +594,10 @@ impl Scene {
             self.stats.characters += 1;
             let o = &a.outfit;
             let hips = base * Mat4::from_translation(Vec3::new(-0.38, 0.89, 0.30));
-            self.push(MeshId::CharPelvis, hips, lin(o.pants));
-            self.push(MeshId::CharTorso, hips, lin(o.shirt));
-            self.push(MeshId::CharTrim, hips, lin(o.accent));
+            let part = |m: MeshId| rig::part_model(o, m);
+            self.push(part(MeshId::CharPelvis), hips, lin(o.pants));
+            self.push(part(MeshId::CharTorso), hips, lin(o.shirt));
+            self.push(part(MeshId::CharTrim), hips, lin(o.accent));
             let head = hips * Mat4::from_translation(Vec3::Y * NECK_Y) * Mat4::from_rotation_y(angle_diff(v.yaw, a.yaw).clamp(-0.7, 0.7));
             self.push(MeshId::CharHead, head, lin(o.skin));
             if let Some(mesh) = rig::hair_model(o) { self.push(mesh, head, lin(o.hair)); }
@@ -604,13 +605,13 @@ impl Scene {
             for side in [-1.0, 1.0] {
                 let thigh = hips * Mat4::from_translation(Vec3::new(side * HIP_X, -HIP_DROP, 0.0)) * Mat4::from_rotation_x(std::f32::consts::FRAC_PI_2);
                 let shin = thigh * Mat4::from_translation(-Vec3::Y * THIGH) * Mat4::from_rotation_x(-std::f32::consts::FRAC_PI_2);
-                self.push(MeshId::CharLegUp, thigh, lin(o.pants));
-                self.push(MeshId::CharLegLow, shin, lin(o.pants));
-                self.push(MeshId::CharBoot, shin * Mat4::from_translation(-Vec3::Y * SHIN), lin(o.boots));
+                self.push(part(MeshId::CharLegUp), thigh, lin(o.pants));
+                self.push(part(MeshId::CharLegLow), shin, lin(o.pants));
+                self.push(part(MeshId::CharBoot), shin * Mat4::from_translation(-Vec3::Y * SHIN), lin(o.boots));
                 let upper = hips * Mat4::from_translation(Vec3::new(side * SHOULDER_X, SHOULDER_Y, 0.0)) * Mat4::from_rotation_x(0.95);
                 let lower = upper * Mat4::from_translation(-Vec3::Y * UPPER_ARM) * Mat4::from_rotation_x(0.35);
-                self.push(MeshId::CharArmUp, upper, lin(o.shirt));
-                self.push(MeshId::CharArmLow, lower, lin(o.shirt));
+                self.push(part(MeshId::CharArmUp), upper, lin(o.shirt));
+                self.push(part(MeshId::CharArmLow), lower, lin(o.shirt));
                 self.push(MeshId::CharHand, lower * Mat4::from_translation(-Vec3::Y * FOREARM), lin(o.skin));
             }
         }
@@ -652,9 +653,10 @@ impl Scene {
             s.push_i(mesh, i);
         };
         let (shirt, skin, pants, boots) = (lin(o.shirt), lin(o.skin), lin(o.pants), lin(o.boots));
-        put(self, MeshId::CharTorso, p.torso, shirt);
-        put(self, MeshId::CharTrim, p.torso, lin(o.accent));
-        put(self, MeshId::CharPelvis, p.pelvis, pants);
+        let part = |m: MeshId| rig::part_model(o, m);
+        put(self, part(MeshId::CharTorso), p.torso, shirt);
+        put(self, part(MeshId::CharTrim), p.torso, lin(o.accent));
+        put(self, part(MeshId::CharPelvis), p.pelvis, pants);
         put(self, MeshId::CharHead, p.head, skin);
         if let Some(h) = rig::hair_model(o) {
             put(self, h, p.head, lin(o.hair));
@@ -662,14 +664,14 @@ impl Scene {
         if let Some(h) = rig::headgear_model(o) {
             put(self, h, p.head, lin(o.headgear_color));
         }
-        put(self, MeshId::CharBackpack, p.backpack, lin(o.backpack));
+        put(self, part(MeshId::CharBackpack), p.backpack, lin(o.backpack));
         for i in 0..2 {
-            put(self, MeshId::CharArmUp, p.arm_up[i], shirt);
-            put(self, MeshId::CharArmLow, p.arm_low[i], shirt);
+            put(self, part(MeshId::CharArmUp), p.arm_up[i], shirt);
+            put(self, part(MeshId::CharArmLow), p.arm_low[i], shirt);
             put(self, MeshId::CharHand, p.hand[i], skin);
-            put(self, MeshId::CharLegUp, p.leg_up[i], pants);
-            put(self, MeshId::CharLegLow, p.leg_low[i], pants);
-            put(self, MeshId::CharBoot, p.boot[i], boots);
+            put(self, part(MeshId::CharLegUp), p.leg_up[i], pants);
+            put(self, part(MeshId::CharLegLow), p.leg_low[i], pants);
+            put(self, part(MeshId::CharBoot), p.boot[i], boots);
         }
         if let Some((mesh, m)) = p.item {
             let (tint, m) = match a.inv.selected_item() {
@@ -1131,7 +1133,7 @@ mod tests {
             next += b.count;
             assert!((b.mesh as usize) < meshes.len());
         }
-        assert!(scene.batches.iter().any(|b| b.mesh == MeshId::CharTorso as u16 && b.shadow));
+        assert!(scene.batches.iter().any(|b| ALL_IDS[b.mesh as usize].costume_part() == MeshId::CharTorso && b.shadow));
         for i in &scene.instances {
             for v in i.m0.iter().chain(&i.m1).chain(&i.m2).chain(&i.color).chain(&i.params) {
                 assert!(v.is_finite());
@@ -1150,7 +1152,8 @@ mod tests {
         g.eliminate(1, Some(0), "test", false);
         g.actors[1].dead_time = 0.4;
         scene.build(&g, &cam);
-        let torso = scene.batches.iter().find(|b| b.mesh == MeshId::CharTorso as u16).expect("fading corpse still drawn");
+        let torso_mesh = rig::part_model(&g.actors[1].outfit, MeshId::CharTorso);
+        let torso = scene.batches.iter().find(|b| b.mesh == torso_mesh as u16).expect("fading corpse still drawn");
         let inst = &scene.instances[torso.first as usize..(torso.first + torso.count) as usize];
         assert!(inst.iter().any(|i| i.params[1] < 1.0), "dissolving: opacity {:?}", inst.iter().map(|i| i.params[1]).collect::<Vec<_>>());
         g.actors[1].dead_time = 1.0;
@@ -1230,9 +1233,15 @@ mod tests {
     }
 
     /// World positions and forward directions of the torsos drawn.
+    /// Where every drawn torso is and which way it faces, whatever costume it belongs to.
     fn torsos(scene: &Scene) -> Vec<(Vec3, Vec3)> {
-        let b = scene.batches.iter().find(|b| b.mesh == MeshId::CharTorso as u16);
-        b.map_or(vec![], |b| scene.instances[b.first as usize..(b.first + b.count) as usize].iter().map(|i| (Vec3::new(i.m0[3], i.m1[3], i.m2[3]), -Vec3::new(i.m0[2], i.m1[2], i.m2[2]))).collect())
+        scene
+            .batches
+            .iter()
+            .filter(|b| ALL_IDS[b.mesh as usize].costume_part() == MeshId::CharTorso)
+            .flat_map(|b| scene.instances[b.first as usize..(b.first + b.count) as usize].iter())
+            .map(|i| (Vec3::new(i.m0[3], i.m1[3], i.m2[3]), -Vec3::new(i.m0[2], i.m1[2], i.m2[2])))
+            .collect()
     }
 
     #[test]
@@ -1337,7 +1346,7 @@ mod tests {
         for i in 0..2 {
             v.extend([(MeshId::CharArmUp, p.arm_up[i]), (MeshId::CharArmLow, p.arm_low[i]), (MeshId::CharHand, p.hand[i]), (MeshId::CharLegUp, p.leg_up[i]), (MeshId::CharLegLow, p.leg_low[i]), (MeshId::CharBoot, p.boot[i])]);
         }
-        v.into_iter().map(|(m, x)| (crate::lego_models::mapped_mesh(m, mode), x)).collect()
+        v.into_iter().map(|(m, x)| (crate::lego_models::mapped_mesh(rig::part_model(&a.outfit, m), mode), x)).collect()
     }
 
     /// A posed character as clouds of points, one per part, each with its bounds, transformed by `to` (into the bus's frame).

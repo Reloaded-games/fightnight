@@ -4,7 +4,8 @@ A complete, playable **Fortnite-style battle royale that runs in your browser**,
 **Rust → WebAssembly** and rendered with **WebGPU**. Characters, weapons, items and nearby vegetation
 are authored in **Blender** and baked into the game. The island, towns, UI icons and sounds are generated
 in code. The [free original cartoon asset pack](assets/cartoon/README.md) includes editable Blender
-source, rigged GLBs and nine animation clips; Scout, Ranger, Pilot and Vanguard are selectable in the menu.
+source, rigged GLBs and nine animation clips; Scout, Ranger, Pilot and Vanguard are selectable in the menu,
+along with four costume kits with their own silhouettes: Comet, Rivet, Echo and Mirage.
 The upgraded pack includes sculpted faces/clothing, an AK-47, five other distinct guns,
 and two detailed vehicle bodies with animated steering and wheels.
 The [complete free 3D library](assets/generated/README.md) also provides individual
@@ -73,6 +74,7 @@ and hay bale) are embedded in the game. Rebuild instructions and researched free
 ## Screenshots
 
 ![Upgraded cartoon characters with original clothing and sculpted faces](docs/screenshots/models-characters.png)
+![The four costume kits: Mirage, Echo, Rivet and Comet](docs/screenshots/models-costumes.png)
 ![Six distinct original weapon models, including the AK-47](docs/screenshots/models-weapons.png)
 ![Island Buggy and Island Roadster](docs/screenshots/models-vehicles.png)
 ![New original island props](docs/screenshots/models-environment.png)

@@ -154,6 +154,33 @@ pub enum MeshId {
     MatWood,
     MatStone,
     MatMetal,
+    // --- costume kits: each replaces some classic character parts (see `costume_part`) ---
+    CometTorso,
+    CometTrim,
+    CometArmUp,
+    CometBoot,
+    CometPack,
+    CometHelmet,
+    RivetTorso,
+    RivetTrim,
+    RivetArmUp,
+    RivetPelvis,
+    RivetShin,
+    RivetPack,
+    RivetHelm,
+    EchoTorso,
+    EchoTrim,
+    EchoLegUp,
+    EchoBoot,
+    EchoPack,
+    EchoPhones,
+    MirageTorso,
+    MirageTrim,
+    MirageArmUp,
+    MirageArmLow,
+    MirageBoot,
+    MiragePack,
+    MirageGoggles,
     // --- fillers for future content are appended below by other modules -----------
     Count,
 }
@@ -161,6 +188,25 @@ pub enum MeshId {
 impl MeshId {
     pub const fn idx(self) -> u16 {
         self as u16
+    }
+
+    /// The classic character part a costume mesh is drawn in place of (headgear stands in for the cap);
+    /// every other mesh is its own part.
+    pub fn costume_part(self) -> MeshId {
+        use MeshId::*;
+        match self {
+            CometTorso | RivetTorso | EchoTorso | MirageTorso => CharTorso,
+            CometTrim | RivetTrim | EchoTrim | MirageTrim => CharTrim,
+            CometArmUp | RivetArmUp | MirageArmUp => CharArmUp,
+            MirageArmLow => CharArmLow,
+            RivetPelvis => CharPelvis,
+            EchoLegUp => CharLegUp,
+            RivetShin => CharLegLow,
+            CometBoot | EchoBoot | MirageBoot => CharBoot,
+            CometPack | RivetPack | EchoPack | MiragePack => CharBackpack,
+            CometHelmet | RivetHelm | EchoPhones | MirageGoggles => Cap,
+            other => other,
+        }
     }
 }
 
@@ -909,6 +955,32 @@ pub const ALL_IDS: &[MeshId] = &[
     MeshId::MatWood,
     MeshId::MatStone,
     MeshId::MatMetal,
+    MeshId::CometTorso,
+    MeshId::CometTrim,
+    MeshId::CometArmUp,
+    MeshId::CometBoot,
+    MeshId::CometPack,
+    MeshId::CometHelmet,
+    MeshId::RivetTorso,
+    MeshId::RivetTrim,
+    MeshId::RivetArmUp,
+    MeshId::RivetPelvis,
+    MeshId::RivetShin,
+    MeshId::RivetPack,
+    MeshId::RivetHelm,
+    MeshId::EchoTorso,
+    MeshId::EchoTrim,
+    MeshId::EchoLegUp,
+    MeshId::EchoBoot,
+    MeshId::EchoPack,
+    MeshId::EchoPhones,
+    MeshId::MirageTorso,
+    MeshId::MirageTrim,
+    MeshId::MirageArmUp,
+    MeshId::MirageArmLow,
+    MeshId::MirageBoot,
+    MeshId::MiragePack,
+    MeshId::MirageGoggles,
 ];
 
 /// All meshes in `MeshId` order.
