@@ -10,6 +10,7 @@ weapon IK and animation of the classic adventurer.
 Positions are local to the same Y-up / -Z-forward segment pivots.
 """
 import math
+from types import SimpleNamespace
 
 import character_models
 
@@ -70,24 +71,21 @@ def surface(rows, x, y, side=-1, lift=0.0):
     return (x, y, cz + side * ((front if side < 0 else back) * math.sqrt(1 - u * u) + lift))
 
 
-def build(api):
+# The classic upper and lower sleeve profiles, for kits that dress them rather than reshape them.
+CLASSIC_ARM = profile([(.030, .023, .023, .023), (.021, .054, .055, .054), (.004, .073, .075, .074),
+                       (-.035, .081, .080, .076), (-.091, .076, .073, .071), (-.175, .067, .065, .063),
+                       (-.243, .055, .056, .055, 0, .002), (-.289, .054, .055, .053, 0, .002)])
+CLASSIC_FOREARM = profile([(0, .054, .055, .055), (-.035, .060, .060, .056), (-.090, .064, .059, .056),
+                           (-.155, .055, .053, .049), (-.228, .044, .044, .042), (-.271, .040, .041, .040)])
+
+
+def costume_tools(api):
+    """The construction helpers every costume kit shares (this module's and roster_models')."""
     bpy = api['bpy']
     Matrix, Vector = api['Matrix'], api['Vector']
-    begin, finish = api['begin'], api['finish_object']
-    box, cylinder, sphere = api['box'], api['cylinder'], api['sphere']
-    material = api['material']
-    mesh, form, tube, patch = character_models.sculpt_tools(api)
-
-    suit, trim, pants = api['CLOTH'], api['TRIM'], api['PANTS']
-    dark, strap, steel = api['DARK'], api['STRAP'], api['STEEL']
-    white, black = api['WHITE'], api['BLACK']
-    boot = material('boot_recolor', (.89, .91, .90), 11, True)
-    boot_fold = material('boot_fold_shadow', (.72, .74, .74), 11, True)
-    fold = material('outfit_woven_shadow', (.69, .75, .73), 11, True)
-    headgear = material('headgear_recolor', (.96, .96, .95), 11, True)
-    painted = material('painted_metal_recolor', (.96, .96, .96), 6, True, spec=.35)
-
-    # ---- shared construction helpers ---------------------------------------------------------
+    finish = api['finish_object']
+    box, cylinder = api['box'], api['cylinder']
+    mesh, form = character_models.sculpt_tools(api)[:2]
 
     def raw(verts, faces, mat):
         """A surface whose winding is already outward (shells skip normal recalculation)."""
@@ -200,11 +198,35 @@ def build(api):
             return x * k, y, z * k
         return sculpt
 
-    classic_arm = profile([(.030, .023, .023, .023), (.021, .054, .055, .054), (.004, .073, .075, .074),
-                           (-.035, .081, .080, .076), (-.091, .076, .073, .071), (-.175, .067, .065, .063),
-                           (-.243, .055, .056, .055, 0, .002), (-.289, .054, .055, .053, 0, .002)])
-    classic_forearm = profile([(0, .054, .055, .055), (-.035, .060, .060, .056), (-.090, .064, .059, .056),
-                               (-.155, .055, .053, .049), (-.228, .044, .044, .042), (-.271, .040, .041, .040)])
+    def band_on(rows, y0, y1, grow, mat, sides=28):
+        """A ring that stands `grow` proud of a profile between two heights."""
+        a, b = section(rows, y0), section(rows, y1)
+        form(profile([(y0, a[1] + grow, a[2] + grow, a[3] + grow), (y1, b[1] + grow, b[2] + grow, b[3] + grow)]),
+             mat, sides)
+
+    return SimpleNamespace(raw=raw, thicken=thicken, ellipsoid=ellipsoid, shell=shell, panel=panel, torus=torus,
+                           plate=plate, disc=disc, rot=rot, quilted=quilted, band_on=band_on)
+
+
+def build(api):
+    Matrix, Vector = api['Matrix'], api['Vector']
+    begin = api['begin']
+    box, cylinder, sphere = api['box'], api['cylinder'], api['sphere']
+    material = api['material']
+    mesh, form, tube, patch = character_models.sculpt_tools(api)
+    tools = costume_tools(api)
+    ellipsoid, shell, panel, torus = tools.ellipsoid, tools.shell, tools.panel, tools.torus
+    plate, disc, rot, quilted, band_on = tools.plate, tools.disc, tools.rot, tools.quilted, tools.band_on
+
+    suit, trim, pants = api['CLOTH'], api['TRIM'], api['PANTS']
+    dark, strap, steel = api['DARK'], api['STRAP'], api['STEEL']
+    white, black = api['WHITE'], api['BLACK']
+    boot = material('boot_recolor', (.89, .91, .90), 11, True)
+    boot_fold = material('boot_fold_shadow', (.72, .74, .74), 11, True)
+    fold = material('outfit_woven_shadow', (.69, .75, .73), 11, True)
+    headgear = material('headgear_recolor', (.96, .96, .95), 11, True)
+    painted = material('painted_metal_recolor', (.96, .96, .96), 6, True, spec=.35)
+    classic_arm, classic_forearm = CLASSIC_ARM, CLASSIC_FOREARM
 
     # ---- Comet: quilted courier suit, flip-up visor helmet, twin-tank jetpack ----------------
     orange = material('comet_orange', 0xf07a2a, 11)
@@ -522,11 +544,6 @@ def build(api):
     poncho = profile([(.268, .276, .180, .174), (.300, .274, .178, .172), (.360, .266, .172, .166),
                       (.420, .247, .156, .152), (.462, .214, .134, .132), (.500, .168, .110, .110),
                       (.532, .116, .086, .088)])
-
-    def band_on(rows, y0, y1, grow, mat, sides=28):
-        a, b = section(rows, y0), section(rows, y1)
-        form(profile([(y0, a[1] + grow, a[2] + grow, a[3] + grow), (y1, b[1] + grow, b[2] + grow, b[3] + grow)]),
-             mat, sides)
 
     begin('MirageTorso')
     form(tunic, suit, 24)

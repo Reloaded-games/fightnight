@@ -1974,7 +1974,8 @@ mod tests {
         let mut spots = vec![];
         for (bi, side, under_eaves) in cases {
             let b = &w.buildings[bi];
-            assert_eq!(b.kind, "house", "building {bi}");
+            // (building 3 is a shop: the street through the first town has a diner and a shop facing each other across it)
+            assert!(matches!(b.kind, "house" | "shop"), "building {bi} is a {}", b.kind);
             let c = Vec2::new((b.aabb.min.x + b.aabb.max.x) * 0.5, (b.aabb.min.z + b.aabb.max.z) * 0.5);
             let at = match (side, under_eaves) {
                 (0, true) => Vec2::new(c.x, b.aabb.min.z + 0.2),
@@ -2001,9 +2002,9 @@ mod tests {
 
     #[test]
     fn bots_sealed_into_the_alley_between_two_doors_find_their_way_out_in_every_direction() {
-        // house 3 and house 9 face each other 11 m apart; their wall margins meet on the navigation grid, so the strip of
-        // free cells in front of the doors is a closed pocket (the world itself is open on both sides). Houses 1/7 and
-        // shops 23/28 are the other two such pairs on this island. Neither the route out nor the straight line towards
+        // shop 3 and diner 9 face each other across a narrow strip; where their wall margins meet on the navigation grid, the
+        // strip of free cells in front of the doors is a closed pocket (the world itself is open on both sides). Houses 1/7 and
+        // 23/29 are the other two such pairs on this island. Neither the route out nor the straight line towards
         // the goal works from in there for most directions, and from inside the house the straight line is the back wall.
         let w = crate::world::World::generate(1234);
         let door = |bi: usize| {
@@ -2049,7 +2050,11 @@ mod tests {
             g.pickups.clear();
             g.chests.clear();
             let out = Vec2::new(b.door_out.x - b.door_in.x, b.door_out.z - b.door_in.z).normalize();
-            let start = Vec2::new(b.door_out.x, b.door_out.z) + out * 14.0;
+            // 14 m out, or nearer where a house across the street stands there (two lots can face each other door to door)
+            let free = |p: Vec2| !g.world.buildings.iter().any(|o| o.id != b.id && o.aabb.expanded(1.0).contains_xz(p.x, p.y));
+            let door = Vec2::new(b.door_out.x, b.door_out.z);
+            let reach = (0..10).map(|k| 14.0 - k as f32).find(|&d| free(door + out * d)).unwrap_or(14.0);
+            let start = door + out * reach;
             let inside = Vec2::new(b.door_in.x, b.door_in.z) - out * 1.5;
             let mut rng = Rng::new(5);
             let h = g.world.hm.height_at(start.x, start.y);

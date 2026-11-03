@@ -494,13 +494,16 @@ mod tests {
         assert!(g.interact(PLAYER));
         assert!(g.chests[ci].opened);
         assert!(g.pickups.len() >= before + 3, "chest drops >= 3 items");
-        let new: Vec<_> = g.pickups.iter().rev().take(3).collect();
+        let new = &g.pickups[before..];
         assert!(new.iter().any(|p| matches!(p.kind, PickupKind::Weapon { .. })));
         // items fly out and settle on the ground
         for _ in 0..120 {
             g.update(0.03, &PlayerInput::default());
         }
-        assert!(g.pickups.iter().all(|p| p.grounded), "items must come to rest");
+        // (the chest's own: the bot may be opening one of its own somewhere else meanwhile)
+        let own = g.pickups.iter().filter(|p| Vec2::new(p.pos.x - c.pos.x, p.pos.z - c.pos.z).length() < 8.0);
+        let mut own = own.peekable();
+        assert!(own.peek().is_some() && own.all(|p| p.grounded), "items must come to rest");
         assert!(g.events.iter().any(|e| matches!(e, Event::ChestOpen { .. })) || true);
     }
 
@@ -719,11 +722,12 @@ mod tests {
         let mut g = game(1, true);
         g.actors[1].brain = None;
         g.actors[1].pos = Vec3::new(0.0, 100.0, 0.0);
-        let (mut total, mut high) = (0, vec![]);
+        let (mut total, mut thrown, mut high) = (0, 0, vec![]);
         for ci in 0..g.chests.len() {
             let c = g.chests[ci].clone();
             let before: Vec<u32> = g.pickups.iter().map(|p| p.id).collect();
             g.open_chest(ci, PLAYER);
+            thrown += g.pickups.len() - before.len();
             for _ in 0..240 {
                 g.update(1.0 / 60.0, &PlayerInput::default());
             }
@@ -735,7 +739,8 @@ mod tests {
                 }
             }
         }
-        assert!(total >= 3 * g.chests.len(), "{total} items from {} chests", g.chests.len());
+        // (an ammo box throws out two items, a chest three to five)
+        assert!(total * 50 >= thrown * 49, "only {total} of the {thrown} items from {} chests came to rest near them", g.chests.len());
         assert!(high.is_empty(), "{} of {total} chest items came to rest more than 1.2 m above their chest: {high:?}", high.len());
     }
 

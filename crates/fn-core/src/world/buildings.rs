@@ -3,6 +3,7 @@
 //! then rotated by quarter turns and dropped into the world with [`place`].
 
 use super::collision::*;
+use crate::cartoon_assets::{map_mesh, MapMesh};
 use crate::math::*;
 use crate::mesh::*;
 use crate::rng::{hash3, Rng};
@@ -817,6 +818,27 @@ fn furnish(b: &mut B, rng: &mut Rng, hx: f32, hz: f32, door_x: f32, stairs: Opti
     }
 }
 
+/// A chest in the back corner away from the door of a one-storey house; if furniture got there first, the other corner or a side wall.
+fn corner_chest(b: &mut B, hx: f32, hz: f32, door_x: f32) {
+    let sx = if door_x > 0.0 { -hx + WALL_T + 0.55 } else { hx - WALL_T - 0.55 };
+    let back = -hz + WALL_T + 0.45;
+    let candidates = [
+        (Vec3::new(sx, FLOOR_Y, back), 0.0),
+        (Vec3::new(-sx, FLOOR_Y, back), 0.0),
+        (Vec3::new(hx - WALL_T - 0.5, FLOOR_Y, -hz * 0.2), -FRAC_PI_2),
+        (Vec3::new(-hx + WALL_T + 0.5, FLOOR_Y, -hz * 0.2), FRAC_PI_2),
+    ];
+    let fits = |p: &Vec3, yaw: f32| {
+        // clear of the door lane, and of furniture over the chest's footprint plus the room it needs to open
+        let (rx, rz) = if yaw == 0.0 { (0.55, 0.4) } else { (0.4, 0.55) };
+        let lane = (p.x - door_x).abs() < 1.5 + rx && p.z > hz - 3.2;
+        !lane && floor_clear(b, p.x, p.z, FLOOR_Y, rx, rz)
+    };
+    if let Some(&(p, yaw)) = candidates.iter().find(|(p, yaw)| fits(p, *yaw)) {
+        b.chests.push((p, yaw));
+    }
+}
+
 // ---------------------------------------------------------------------------------
 // Houses
 // ---------------------------------------------------------------------------------
@@ -991,24 +1013,7 @@ pub fn gen_house(rng: &mut Rng, w: f32, d: f32, st: &Style) -> Geom {
     // --- interior
     furnish(&mut b, rng, hx, hz, door_x, stairs_rect);
     if rng.chance(0.35) && floors == 1 {
-        // the back corner away from the door; if furniture got there first, the other corner or a side wall
-        let sx = if door_x > 0.0 { -hx + WALL_T + 0.55 } else { hx - WALL_T - 0.55 };
-        let back = -hz + WALL_T + 0.45;
-        let candidates = [
-            (Vec3::new(sx, FLOOR_Y, back), 0.0),
-            (Vec3::new(-sx, FLOOR_Y, back), 0.0),
-            (Vec3::new(hx - WALL_T - 0.5, FLOOR_Y, -hz * 0.2), -FRAC_PI_2),
-            (Vec3::new(-hx + WALL_T + 0.5, FLOOR_Y, -hz * 0.2), FRAC_PI_2),
-        ];
-        let fits = |p: &Vec3, yaw: f32| {
-            // clear of the door lane, and of furniture over the chest's footprint plus the room it needs to open
-            let (rx, rz) = if yaw == 0.0 { (0.55, 0.4) } else { (0.4, 0.55) };
-            let lane = (p.x - door_x).abs() < 1.5 + rx && p.z > hz - 3.2;
-            !lane && floor_clear(&b, p.x, p.z, FLOOR_Y, rx, rz)
-        };
-        if let Some(&(p, yaw)) = candidates.iter().find(|(p, yaw)| fits(p, *yaw)) {
-            b.chests.push((p, yaw));
-        }
+        corner_chest(&mut b, hx, hz, door_x);
     }
 
     let door_out = Vec3::new(door_x, 0.0, hz + 2.6);
@@ -2715,6 +2720,339 @@ fn house_details(b: &mut B, hx: f32, hz: f32, door_u: f32, floors: u32, st: &Sty
 }
 
 // ---------------------------------------------------------------------------------
+// Buildings and street furniture modelled in Blender
+// ---------------------------------------------------------------------------------
+
+/// A window of a modelled building: its centre along the wall (x on the front and back, z on the sides), width, and the
+/// heights of its sill and head above the floor.
+type Win = (f32, f32, f32, f32);
+
+/// The measurements of a building modelled in Blender (`HOUSES` in tools/assetgen/map_models.py). Its walls, door and roof
+/// colliders are laid out from these, so they must match the model's.
+#[derive(Clone, Copy, Debug)]
+pub struct ModelSpec {
+    pub mesh: MapMesh,
+    pub hx: f32,
+    pub hz: f32,
+    pub wall_h: f32,
+    /// The x of the front door.
+    pub door_x: f32,
+    /// How far the ridge of its gable roof (along x) rises above the walls, and how far the eaves reach past them; 0 for a flat roof.
+    pub rise: f32,
+    pub eaves: f32,
+    pub front: &'static [Win],
+    pub back: &'static [Win],
+    pub left: &'static [Win],
+    pub right: &'static [Win],
+}
+
+pub const BUNGALOW: ModelSpec = ModelSpec {
+    mesh: MapMesh::Bungalow,
+    hx: 5.0,
+    hz: 4.0,
+    wall_h: 3.0,
+    door_x: -1.4,
+    rise: 2.8,
+    eaves: 0.6,
+    front: &[(-3.5, 1.2, 0.95, 2.15), (2.25, 2.6, 0.8, 2.2)],
+    back: &[(-2.5, 1.3, 0.95, 2.15), (2.5, 1.3, 0.95, 2.15)],
+    left: &[(0.6, 1.3, 0.95, 2.15)],
+    right: &[(0.8, 1.3, 0.95, 2.15)],
+};
+
+pub const COTTAGE: ModelSpec = ModelSpec {
+    mesh: MapMesh::Cottage,
+    hx: 4.0,
+    hz: 3.5,
+    wall_h: 3.0,
+    door_x: 0.0,
+    rise: 3.0,
+    eaves: 0.5,
+    front: &[(-2.45, 1.2, 0.95, 2.15), (2.45, 1.2, 0.95, 2.15)],
+    back: &[(-1.8, 1.2, 0.95, 2.15), (1.8, 1.2, 0.95, 2.15)],
+    left: &[],
+    right: &[(0.0, 1.2, 0.95, 2.15)],
+};
+
+pub const DINER: ModelSpec = ModelSpec {
+    mesh: MapMesh::Diner,
+    hx: 6.0,
+    hz: 4.0,
+    wall_h: 3.2,
+    door_x: -3.4,
+    rise: 0.0,
+    eaves: 0.0,
+    front: &[(1.55, 6.9, 0.9, 2.5)],
+    back: &[(-2.5, 1.0, 1.3, 2.3), (2.5, 1.0, 1.3, 2.3)],
+    left: &[(0.0, 2.4, 0.9, 2.5)],
+    right: &[(0.0, 2.4, 0.9, 2.5)],
+};
+
+/// Pastel walls, and the colours of the trim, the awning and the sign of a diner.
+const DINER_WALLS: [u32; 4] = [0xA8E6CF, 0xFFF1C9, 0xFFC7D6, 0xBFE3FF];
+const DINER_ACCENTS: [u32; 3] = [0xD6453A, 0x2F8F8A, 0x3F5F94];
+
+/// Paint the tinted parts of a baked map model: alpha 255 takes `main`, alpha 128 `second`, each multiplying the baked shade.
+fn recolor(mesh: &mut MeshData, main: u32, second: u32) {
+    let rgb = |c: u32| [(c >> 16) as u8, (c >> 8) as u8, c as u8];
+    let (main, second) = (rgb(main), rgb(second));
+    for v in &mut mesh.verts {
+        let paint = match v.col[3] {
+            255 => main,
+            128 => second,
+            _ => continue,
+        };
+        for k in 0..3 {
+            v.col[k] = ((v.col[k] as u32 * paint[k] as u32 + 127) / 255) as u8;
+        }
+        // (as in the generated buildings: chunk meshes are drawn untinted, so this only keeps the vertices alike)
+        v.col[3] = 255;
+    }
+}
+
+impl B {
+    /// The colliders of a wall with openings, without a mesh (the model brings its own).
+    fn wall_solid(&mut self, l: Line, y0: f32, h: f32, ops: &[Op]) {
+        #[cfg(test)]
+        self.openings.extend(ops.iter().map(|o| (l, y0, *o)));
+        for (u0, u1, v0, v1) in wall_rects(l.len(), h, ops) {
+            let (a, b) = l.bx(u0, u1, -WALL_T / 2.0, WALL_T / 2.0, y0 + v0, y0 + v1);
+            self.solid(a, b);
+        }
+    }
+
+    fn solid(&mut self, min: Vec3, max: Vec3) {
+        self.cols.push(Collider::aabb_box(min, max, Tag::Static));
+    }
+
+    /// A baked map model in the given colours, moved by `m`.
+    fn model(&mut self, mesh: MapMesh, main: u32, second: u32, m: Mat4) {
+        let mut baked = map_mesh(mesh);
+        recolor(&mut baked, main, second);
+        let mut moved = MeshData::default();
+        moved.append(&baked, m);
+        self.mb.raw_triangle_list(&moved.verts, &moved.idx);
+    }
+}
+
+/// The shell of a modelled building: its baked mesh in this copy's colours, and colliders for the foundation, the four walls cut
+/// round the door and windows and, under a gable roof, the ceiling and both slopes. Returns the height of the top of the walls.
+fn modeled_shell(b: &mut B, s: &ModelSpec, main: u32, second: u32) -> f32 {
+    let (hx, hz) = (s.hx, s.hz);
+    let top = FLOOR_Y + s.wall_h;
+    b.model(s.mesh, main, second, Mat4::IDENTITY);
+    b.solid(Vec3::new(-hx - 0.1, -1.6, -hz - 0.1), Vec3::new(hx + 0.1, FLOOR_Y, hz + 0.1));
+    let front = Line { along_x: true, a0: -hx, a1: hx, c: hz - WALL_T / 2.0, out: 1.0 };
+    let back = Line { along_x: true, a0: -hx, a1: hx, c: -hz + WALL_T / 2.0, out: -1.0 };
+    let left = Line { along_x: false, a0: -hz + WALL_T, a1: hz - WALL_T, c: -hx + WALL_T / 2.0, out: -1.0 };
+    let right = Line { along_x: false, a0: -hz + WALL_T, a1: hz - WALL_T, c: hx - WALL_T / 2.0, out: 1.0 };
+    for (l, wins) in [(front, s.front), (back, s.back), (left, s.left), (right, s.right)] {
+        let mut ops: Vec<Op> = wins.iter().map(|&(at, w, v0, v1)| Op { u0: at - w / 2.0 - l.a0, u1: at + w / 2.0 - l.a0, v0, v1 }).collect();
+        if l.along_x && l.out > 0.0 {
+            ops.push(Op { u0: s.door_x - DOOR_W / 2.0 - l.a0, u1: s.door_x + DOOR_W / 2.0 - l.a0, v0: 0.0, v1: DOOR_H });
+        }
+        b.wall_solid(l, FLOOR_Y, s.wall_h, &ops);
+    }
+    if s.rise > 0.0 {
+        let (ex, ez) = (hx + s.eaves, hz + s.eaves);
+        b.solid(Vec3::new(-hx, top - 0.2, -hz), Vec3::new(hx, top, hz));
+        b.cols.push(Collider::wedge(Vec3::new(-ex, top, 0.0), Vec3::new(ex, top + s.rise, ez), 3, Tag::Static));
+        b.cols.push(Collider::wedge(Vec3::new(-ex, top, -ez), Vec3::new(ex, top + s.rise, 0.0), 1, Tag::Static));
+    }
+    top
+}
+
+/// A mailbox at the edge of a modelled house's lot (without a collider, like the generated houses' own) on the side of the door
+/// with more room, and a wheelie bin beside the side wall on that side.
+fn lot_dressing(b: &mut B, rng: &mut Rng, s: &ModelSpec, mz: f32) {
+    let side = if s.door_x > 0.0 { -1.0 } else { 1.0 };
+    let box_col = *rng.pick(&[0x5B6670u32, 0x2F4F7F, 0xB5463A, 0x3E6E42]);
+    b.model(MapMesh::Mailbox, box_col, box_col, Mat4::from_translation(Vec3::new(s.door_x + side * 3.1, 0.0, s.hz + mz)));
+    let bin = *rng.pick(&[0x3E7E4Eu32, 0x2F6FB0, 0x5A5F6A]);
+    let x = side * (s.hx + 0.45);
+    b.model(MapMesh::TrashBin, bin, bin, Mat4::from_translation(Vec3::new(x, 0.0, s.hz - 1.2)));
+    b.solid(Vec3::new(x - 0.31, 0.0, s.hz - 1.6), Vec3::new(x + 0.31, 1.04, s.hz - 0.86));
+}
+
+/// A one-storey house with a gabled front porch, modelled in Blender, in colours from the house palettes.
+pub fn gen_bungalow(rng: &mut Rng) -> Geom {
+    let s = &BUNGALOW;
+    let mut b = B::new();
+    let top = modeled_shell(&mut b, s, *rng.pick(&WALLS), *rng.pick(&ROOFS));
+    let (hx, hz, door) = (s.hx, s.hz, s.door_x);
+    // the porch: its deck, two posts, the railings down its sides and its own little gable (ridge along z). The railings either
+    // side of the steps are left open, like the generated porches': on a narrow navigation lane the bots lose the way in
+    let (px0, px1, pz) = (door - 2.5, door + 2.5, hz + 2.2);
+    b.solid(Vec3::new(px0, -1.0, hz), Vec3::new(px1, FLOOR_Y, pz));
+    for x in [px0 + 0.15, px1 - 0.15] {
+        b.solid(Vec3::new(x - 0.16, FLOOR_Y, pz - 0.31), Vec3::new(x + 0.16, 2.78, pz + 0.01));
+    }
+    for x in [px0 + 0.06, px1 - 0.06] {
+        b.solid(Vec3::new(x - 0.04, FLOOR_Y, hz + 0.1), Vec3::new(x + 0.04, FLOOR_Y + 0.9, pz - 0.3));
+    }
+    let (eave, rise, half) = (2.78, 0.75, 2.7);
+    b.cols.push(Collider::wedge(Vec3::new(door - half, eave, hz), Vec3::new(door, eave + rise, pz + 0.25), 0, Tag::Static));
+    b.cols.push(Collider::wedge(Vec3::new(door, eave, hz), Vec3::new(door + half, eave + rise, pz + 0.25), 2, Tag::Static));
+    // the chimney, and the air conditioner by the right wall
+    b.solid(Vec3::new(2.6, top - 0.3, -1.9), Vec3::new(3.4, 6.12, -1.1));
+    b.solid(Vec3::new(hx + 0.05, 0.0, -2.6), Vec3::new(hx + 0.74, 0.75, -1.6));
+    lot_dressing(&mut b, rng, s, 1.75);
+    furnish(&mut b, rng, hx, hz, door, None);
+    if rng.chance(0.35) {
+        corner_chest(&mut b, hx, hz, door);
+    }
+    let mut g = b.finish(Vec2::new(hx, hz), top + s.rise, Vec3::new(door, 0.0, hz + 2.6), Vec3::new(door, FLOOR_Y, hz - 1.6));
+    g.loot.truncate(8);
+    g.entry = Some(Entry { edge: Vec3::new(door, FLOOR_Y, pz), half_w: 1.0 });
+    g
+}
+
+/// A small cottage with a dormer over the door and a fieldstone chimney up one gable, modelled in Blender.
+pub fn gen_cottage(rng: &mut Rng) -> Geom {
+    let s = &COTTAGE;
+    let mut b = B::new();
+    let top = modeled_shell(&mut b, s, *rng.pick(&WALLS), *rng.pick(&ROOFS));
+    let (hx, hz, door) = (s.hx, s.hz, s.door_x);
+    // the stoop, the hood over the door, the dormer and the chimney
+    b.solid(Vec3::new(door - 1.1, -1.0, hz), Vec3::new(door + 1.1, 0.14, hz + 1.0));
+    b.solid(Vec3::new(door - 1.05, 2.7, hz), Vec3::new(door + 1.05, 3.18, hz + 0.85));
+    b.solid(Vec3::new(-0.95, 4.4, 0.6), Vec3::new(0.95, 5.9, 2.1));
+    b.solid(Vec3::new(-hx - 0.82, 0.0, -0.67), Vec3::new(-hx, 7.14, 0.67));
+    lot_dressing(&mut b, rng, s, 0.78);
+    furnish(&mut b, rng, hx, hz, door, None);
+    if rng.chance(0.35) {
+        corner_chest(&mut b, hx, hz, door);
+    }
+    let mut g = b.finish(Vec2::new(hx, hz), top + s.rise, Vec3::new(door, 0.0, hz + 2.6), Vec3::new(door, FLOOR_Y, hz - 1.6));
+    g.loot.truncate(8);
+    g.entry = Some(Entry { edge: Vec3::new(door, 0.14, hz + 1.0), half_w: 1.0 });
+    g
+}
+
+/// A roadside diner modelled in Blender: booths along a band of windows, a counter with stools, a grill, a neon sign on the roof.
+pub fn gen_diner(rng: &mut Rng) -> Geom {
+    let s = &DINER;
+    let mut b = B::new();
+    let top = modeled_shell(&mut b, s, *rng.pick(&DINER_WALLS), *rng.pick(&DINER_ACCENTS));
+    let (hx, hz, door, f) = (s.hx, s.hz, s.door_x, FLOOR_Y);
+    // the flat roof and its parapet, the sign and the units on the roof, the stoop
+    b.solid(Vec3::new(-hx - 0.15, top - 0.2, -hz - 0.15), Vec3::new(hx + 0.15, top + 0.12, hz + 0.15));
+    let (y0, y1) = (top + 0.12, top + 0.68);
+    b.solid(Vec3::new(-hx - 0.2, y0, hz - 0.1), Vec3::new(hx + 0.2, y1, hz + 0.2));
+    b.solid(Vec3::new(-hx - 0.2, y0, -hz - 0.2), Vec3::new(hx + 0.2, y1, -hz + 0.1));
+    b.solid(Vec3::new(-hx - 0.2, y0, -hz + 0.1), Vec3::new(-hx + 0.1, y1, hz - 0.1));
+    b.solid(Vec3::new(hx - 0.1, y0, -hz + 0.1), Vec3::new(hx + 0.2, y1, hz - 0.1));
+    b.solid(Vec3::new(-2.3, y0, 3.1), Vec3::new(2.3, top + 2.5, 3.3));
+    b.solid(Vec3::new(2.0, y0, -2.6), Vec3::new(3.6, top + 1.0, -1.2));
+    b.cols.push(Collider::cyl(-3.0, -2.0, 0.38, y0, top + 1.0, Tag::Static));
+    b.solid(Vec3::new(door - 1.2, -1.0, hz), Vec3::new(door + 1.2, 0.14, hz + 1.0));
+    // a vending machine against the wall beside the door, a bin by the right wall
+    let vend = *rng.pick(&[0xD6453Au32, 0x2F6FB0, 0xE07A2F]);
+    b.model(MapMesh::Vending, vend, vend, Mat4::from_translation(Vec3::new(-5.25, 0.0, hz + 0.4)));
+    b.solid(Vec3::new(-5.72, 0.0, hz + 0.02), Vec3::new(-4.78, 1.9, hz + 0.8));
+    let bin = *rng.pick(&[0x3E7E4Eu32, 0x2F6FB0, 0x5A5F6A]);
+    b.model(MapMesh::TrashBin, bin, bin, Mat4::from_translation(Vec3::new(hx + 0.45, 0.0, -2.5)) * Mat4::from_rotation_y(FRAC_PI_2));
+    b.solid(Vec3::new(hx + 0.06, 0.0, -2.81), Vec3::new(hx + 0.85, 1.04, -2.19));
+    // inside: the counter and its stools, the cabinet behind it, the grill, and three booths (two seats with backs and a table each)
+    b.solid(Vec3::new(-5.05, f, -2.55), Vec3::new(1.95, f + 1.05, -1.72));
+    for x in [-4.3, -3.2, -2.1, -1.0, 0.1, 1.2] {
+        b.cols.push(Collider::cyl(x, -1.3, 0.2, f, f + 0.74, Tag::Static));
+    }
+    b.solid(Vec3::new(-5.0, f, -hz + WALL_T), Vec3::new(1.9, f + 1.45, -hz + WALL_T + 0.37));
+    b.solid(Vec3::new(3.2, f, -hz + WALL_T), Vec3::new(5.5, f + 1.0, -2.9));
+    for c in [-0.6f32, 1.75, 4.1] {
+        for (x0, x1, b0, b1) in [(c - 1.15, c - 0.65, c - 1.15, c - 1.01), (c + 0.65, c + 1.15, c + 1.01, c + 1.15)] {
+            b.solid(Vec3::new(x0, f, 2.0), Vec3::new(x1, f + 0.48, hz - WALL_T));
+            b.solid(Vec3::new(b0, f + 0.48, 2.0), Vec3::new(b1, f + 1.15, hz - WALL_T));
+        }
+        b.solid(Vec3::new(c - 0.52, f, 2.18), Vec3::new(c + 0.52, f + 0.77, hz - WALL_T - 0.03));
+    }
+    b.loot.extend([Vec3::new(-0.5, f, 0.4), Vec3::new(3.0, f, 0.9), Vec3::new(-4.2, f, 0.3), Vec3::new(-2.0, f, -2.95)]);
+    if rng.chance(0.6) {
+        b.chests.push((Vec3::new(5.2, f, 1.0), -FRAC_PI_2));
+    }
+    let mut g = b.finish(Vec2::new(hx, hz), top + 2.5, Vec3::new(door, 0.0, hz + 2.6), Vec3::new(door, f, hz - 1.6));
+    g.entry = Some(Entry { edge: Vec3::new(door, 0.14, hz + 1.0), half_w: 1.0 });
+    g
+}
+
+/// The modelled building of `spec`.
+pub fn gen_modeled(rng: &mut Rng, spec: &ModelSpec) -> Geom {
+    match spec.mesh {
+        MapMesh::Cottage => gen_cottage(rng),
+        MapMesh::Diner => gen_diner(rng),
+        _ => gen_bungalow(rng),
+    }
+}
+
+/// Street furniture modelled in Blender (fronts toward +Z).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum StreetProp {
+    Hydrant,
+    TrashBin,
+    Dumpster,
+    PicnicTable,
+    Vending,
+    BusStop,
+    Cone,
+    PortaPotty,
+    Tires,
+    Propane,
+    Hoop,
+}
+
+/// A piece of street furniture, its painted body (if it has one) in `color`, with plain colliders: boxes, or a post's cylinder.
+pub fn gen_street_prop(kind: StreetProp, color: u32) -> Geom {
+    use StreetProp::*;
+    let mut b = B::new();
+    let mesh = match kind {
+        Hydrant => MapMesh::Hydrant,
+        TrashBin => MapMesh::TrashBin,
+        Dumpster => MapMesh::Dumpster,
+        PicnicTable => MapMesh::PicnicTable,
+        Vending => MapMesh::Vending,
+        BusStop => MapMesh::BusStop,
+        Cone => MapMesh::Cone,
+        PortaPotty => MapMesh::PortaPotty,
+        Tires => MapMesh::Tires,
+        Propane => MapMesh::Propane,
+        Hoop => MapMesh::Hoop,
+    };
+    b.model(mesh, color, color, Mat4::IDENTITY);
+    let v = Vec3::new;
+    match kind {
+        Hydrant => b.cols.push(Collider::cyl(0.0, 0.0, 0.22, 0.0, 0.8, Tag::Static)),
+        TrashBin => b.solid(v(-0.31, 0.0, -0.4), v(0.31, 1.04, 0.34)),
+        Dumpster => b.solid(v(-1.0, 0.0, -0.62), v(1.0, 1.32, 0.68)),
+        PicnicTable => {
+            b.solid(v(-0.9, 0.0, -0.4), v(0.9, 0.77, 0.4));
+            for z in [-0.86f32, 0.54] {
+                b.solid(v(-0.9, 0.0, z), v(0.9, 0.47, z + 0.32));
+            }
+        }
+        Vending => b.solid(v(-0.47, 0.0, -0.38), v(0.47, 1.9, 0.42)),
+        BusStop => {
+            b.solid(v(-1.6, 0.0, -0.7), v(1.6, 2.5, -0.55));
+            b.solid(v(-1.7, 2.4, -0.8), v(1.7, 2.62, 0.8));
+            b.solid(v(1.5, 0.0, -0.55), v(1.6, 2.4, 0.6));
+            b.solid(v(-1.6, 0.0, 0.5), v(-1.5, 2.4, 0.6));
+            b.solid(v(-1.2, 0.0, -0.55), v(1.2, 0.52, -0.16));
+        }
+        Cone => {}
+        PortaPotty => b.solid(v(-0.58, 0.0, -0.58), v(0.58, 2.34, 0.62)),
+        Tires => b.solid(v(-0.45, 0.0, -0.45), v(0.74, 0.9, 0.45)),
+        Propane => b.solid(v(-1.1, 0.0, -0.47), v(1.1, 1.42, 0.47)),
+        Hoop => {
+            b.solid(v(-0.45, 0.0, -0.75), v(0.45, 0.3, 0.15));
+            b.cols.push(Collider::cyl(0.0, -0.3, 0.1, 0.3, 3.05, Tag::Static));
+            b.solid(v(-0.6, 2.7, 0.05), v(0.6, 3.45, 0.12));
+        }
+    }
+    let bb = b.mb.mesh.bounds();
+    b.finish(Vec2::new(bb.max.x.max(-bb.min.x), bb.max.z.max(-bb.min.z)), bb.max.y, Vec3::ZERO, Vec3::ZERO)
+}
+
+// ---------------------------------------------------------------------------------
 // Placement
 // ---------------------------------------------------------------------------------
 
@@ -2892,7 +3230,88 @@ mod tests {
             ("container", gen_container(0x2f6fb0)),
             ("smokestack", gen_smokestack(30.0)),
             ("wrecks", gen_wreck_stack(&mut r, 3)),
+            ("house bungalow", gen_bungalow(&mut r)),
+            ("house cottage", gen_cottage(&mut r)),
+            ("diner", gen_diner(&mut r)),
         ]
+    }
+
+    /// The nearest hit of a ray on the triangles of `m` (Moller-Trumbore), if any within `max_t`.
+    fn mesh_hit(m: &MeshData, o: Vec3, d: Vec3, max_t: f32) -> Option<f32> {
+        let mut best = None;
+        for t in m.idx.chunks(3) {
+            let [a, b, c] = std::array::from_fn(|i| Vec3::from(m.verts[t[i] as usize].pos));
+            let (e1, e2) = (b - a, c - a);
+            let p = d.cross(e2);
+            let det = e1.dot(p);
+            if det.abs() < 1e-9 {
+                continue;
+            }
+            let s = o - a;
+            let u = s.dot(p) / det;
+            let q = s.cross(e1);
+            let v = d.dot(q) / det;
+            let hit = e2.dot(q) / det;
+            if u >= 0.0 && v >= 0.0 && u + v <= 1.0 && hit > 0.0 && hit < max_t && best.map_or(true, |b| hit < b) {
+                best = Some(hit);
+            }
+        }
+        best
+    }
+
+    #[test]
+    fn modelled_buildings_match_their_models() {
+        // the model (Blender) and the colliders (here) are laid out from the same measurements: the way in through the front door is
+        // open in both, and a solid stretch of each wall stops a ray in both
+        let mut r = Rng::new(9);
+        for (spec, g) in [(&BUNGALOW, gen_bungalow(&mut r)), (&COTTAGE, gen_cottage(&mut r)), (&DINER, gen_diner(&mut r))] {
+            let name = format!("{:?}", spec.mesh);
+            // (the model with what stands round it: the mailbox, a bin, a vending machine)
+            let shell = &g.mesh;
+            let col_hit = |o: Vec3, d: Vec3, max: f32| g.cols.iter().filter_map(|c| c.shape.raycast(o, d, max)).map(|h| h.0).fold(f32::MAX, f32::min);
+            let chest = FLOOR_Y + 1.2;
+            let o = Vec3::new(spec.door_x, chest, spec.hz + 3.0);
+            assert!(mesh_hit(shell, o, Vec3::NEG_Z, 4.0).is_none(), "{name}: the model blocks its own door");
+            assert!(col_hit(o, Vec3::NEG_Z, 4.0) > 4.0, "{name}: the colliders block the door");
+            // a solid stretch of each wall: between the openings, at chest height
+            for (wall, wins, out) in [(0, spec.front, 1.0f32), (1, spec.back, -1.0), (2, spec.left, -1.0), (3, spec.right, 1.0)] {
+                let along_x = wall < 2;
+                let half = if along_x { spec.hx } else { spec.hz - WALL_T };
+                let mut taken: Vec<(f32, f32)> = wins.iter().map(|w| (w.0 - w.1 / 2.0 - 0.2, w.0 + w.1 / 2.0 + 0.2)).collect();
+                if wall == 0 {
+                    taken.push((spec.door_x - DOOR_W / 2.0 - 0.2, spec.door_x + DOOR_W / 2.0 + 0.2));
+                }
+                let free = (0..40).map(|k| -half + 0.6 + k as f32 * (2.0 * half - 1.2) / 39.0).find(|u| taken.iter().all(|&(a, b)| *u < a || *u > b));
+                let Some(u) = free else { continue };
+                let (o, d) = if along_x {
+                    (Vec3::new(u, chest, out * (spec.hz + 3.0)), Vec3::new(0.0, 0.0, -out))
+                } else {
+                    (Vec3::new(out * (spec.hx + 3.0), chest, u), Vec3::new(-out, 0.0, 0.0))
+                };
+                let (m, c) = (mesh_hit(shell, o, d, 6.0), col_hit(o, d, 6.0));
+                let m = m.unwrap_or_else(|| panic!("{name}: wall {wall} of the model is open at {u}"));
+                assert!(c < 6.0, "{name}: wall {wall} has no collider at {u}");
+                // (the model's face stands at most a few centimetres proud of the collider's: trim, siding, a bin or a unit)
+                assert!(c - m > -0.01 && c - m < 1.0, "{name}: wall {wall} at {u}: model at {m}, collider at {c}");
+            }
+        }
+    }
+
+    #[test]
+    fn street_furniture_is_solid_where_it_stands() {
+        use StreetProp::*;
+        for kind in [Hydrant, TrashBin, Dumpster, PicnicTable, Vending, BusStop, Cone, PortaPotty, Tires, Propane, Hoop] {
+            let g = gen_street_prop(kind, 0x3E7E4E);
+            let bb = g.mesh.bounds();
+            assert!(!g.mesh.is_empty() && bb.min.y > -0.01 && bb.max.y > 0.5, "{kind:?}: {bb:?}");
+            assert!(g.cols.is_empty() == (kind == Cone), "{kind:?}: only a cone is walked through");
+            for c in &g.cols {
+                let cb = c.shape.aabb();
+                assert!(bb.expanded(0.1).contains(cb.min) && bb.expanded(0.1).contains(cb.max), "{kind:?}: collider {cb:?} outside the model {bb:?}");
+            }
+            // the painted body took the colour
+            assert!(kind == Cone || g.mesh.verts.iter().any(|v| v.col[..3] == [0x3E, 0x7E, 0x4E]) || matches!(kind, Hydrant | PicnicTable | Tires | Propane | Hoop), "{kind:?}: not painted");
+        }
     }
 
     #[test]

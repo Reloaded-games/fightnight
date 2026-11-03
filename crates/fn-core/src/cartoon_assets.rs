@@ -83,9 +83,138 @@ pub fn mesh(id: MeshId) -> Option<MeshData> {
         MirageBoot => asset!("MirageBoot"),
         MiragePack => asset!("MiragePack"),
         MirageGoggles => asset!("MirageGoggles"),
+        AstraTorso => asset!("AstraTorso"),
+        AstraTrim => asset!("AstraTrim"),
+        AstraArmUp => asset!("AstraArmUp"),
+        AstraArmLow => asset!("AstraArmLow"),
+        AstraBoot => asset!("AstraBoot"),
+        AstraPack => asset!("AstraPack"),
+        AstraHelmet => asset!("AstraHelmet"),
+        BastionTorso => asset!("BastionTorso"),
+        BastionTrim => asset!("BastionTrim"),
+        BastionArmUp => asset!("BastionArmUp"),
+        BastionArmLow => asset!("BastionArmLow"),
+        BastionGreave => asset!("BastionGreave"),
+        BastionSabaton => asset!("BastionSabaton"),
+        BastionPack => asset!("BastionPack"),
+        BastionHelm => asset!("BastionHelm"),
+        KageTorso => asset!("KageTorso"),
+        KageTrim => asset!("KageTrim"),
+        KageWrap => asset!("KageWrap"),
+        KageShin => asset!("KageShin"),
+        KageTabi => asset!("KageTabi"),
+        KageBlade => asset!("KageBlade"),
+        KageHood => asset!("KageHood"),
+        CorsairCoat => asset!("CorsairCoat"),
+        CorsairSash => asset!("CorsairSash"),
+        CorsairCuff => asset!("CorsairCuff"),
+        CorsairBootTop => asset!("CorsairBootTop"),
+        CorsairBoot => asset!("CorsairBoot"),
+        CorsairPack => asset!("CorsairPack"),
+        CorsairHat => asset!("CorsairHat"),
+        EmberCoat => asset!("EmberCoat"),
+        EmberTrim => asset!("EmberTrim"),
+        EmberArmUp => asset!("EmberArmUp"),
+        EmberArmLow => asset!("EmberArmLow"),
+        EmberShin => asset!("EmberShin"),
+        EmberBoot => asset!("EmberBoot"),
+        EmberTank => asset!("EmberTank"),
+        EmberHelmet => asset!("EmberHelmet"),
+        DustyVest => asset!("DustyVest"),
+        DustyBandana => asset!("DustyBandana"),
+        DustyBelt => asset!("DustyBelt"),
+        DustyBoot => asset!("DustyBoot"),
+        DustyBedroll => asset!("DustyBedroll"),
+        DustyHat => asset!("DustyHat"),
+        CoralSuit => asset!("CoralSuit"),
+        CoralTrim => asset!("CoralTrim"),
+        CoralArmUp => asset!("CoralArmUp"),
+        CoralShin => asset!("CoralShin"),
+        CoralBoot => asset!("CoralBoot"),
+        CoralTanks => asset!("CoralTanks"),
+        CoralMask => asset!("CoralMask"),
+        GirderVest => asset!("GirderVest"),
+        GirderTrim => asset!("GirderTrim"),
+        GirderBelt => asset!("GirderBelt"),
+        GirderShin => asset!("GirderShin"),
+        GirderBoot => asset!("GirderBoot"),
+        GirderPack => asset!("GirderPack"),
+        GirderHat => asset!("GirderHat"),
+        RoninDo => asset!("RoninDo"),
+        RoninTrim => asset!("RoninTrim"),
+        RoninSode => asset!("RoninSode"),
+        RoninKusazuri => asset!("RoninKusazuri"),
+        RoninSuneate => asset!("RoninSuneate"),
+        RoninBanner => asset!("RoninBanner"),
+        RoninKabuto => asset!("RoninKabuto"),
+        VoltJacket => asset!("VoltJacket"),
+        VoltTrim => asset!("VoltTrim"),
+        VoltArmUp => asset!("VoltArmUp"),
+        VoltArmLow => asset!("VoltArmLow"),
+        VoltLegUp => asset!("VoltLegUp"),
+        VoltBoot => asset!("VoltBoot"),
+        VoltPack => asset!("VoltPack"),
+        VoltVisor => asset!("VoltVisor"),
         _ => return None,
     };
     Some(decode(bytes))
+}
+
+/// The houses and street furniture of `tools/assetgen/map_models.py`. They are merged into the towns' chunk meshes
+/// (see `world::buildings::gen_modeled` and `gen_street_prop`), so they are not instanced [`MeshId`]s.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum MapMesh {
+    Bungalow,
+    Cottage,
+    Diner,
+    Mailbox,
+    Hydrant,
+    TrashBin,
+    Dumpster,
+    PicnicTable,
+    Vending,
+    BusStop,
+    Cone,
+    PortaPotty,
+    Tires,
+    Propane,
+    Hoop,
+}
+
+pub const MAP_MESHES: [MapMesh; 15] = {
+    use MapMesh::*;
+    [Bungalow, Cottage, Diner, Mailbox, Hydrant, TrashBin, Dumpster, PicnicTable, Vending, BusStop, Cone, PortaPotty, Tires, Propane, Hoop]
+};
+
+/// A map model as baked (its tinted parts still white: alpha 255 takes the main colour, 128 the second; see `world::buildings`).
+pub fn map_mesh(m: MapMesh) -> MeshData {
+    use MapMesh::*;
+    static DECODED: std::sync::OnceLock<Vec<MeshData>> = std::sync::OnceLock::new();
+    let all = DECODED.get_or_init(|| {
+        MAP_MESHES
+            .iter()
+            .map(|m| {
+                decode(match m {
+                    Bungalow => asset!("MapBungalow"),
+                    Cottage => asset!("MapCottage"),
+                    Diner => asset!("MapDiner"),
+                    Mailbox => asset!("MapMailbox"),
+                    Hydrant => asset!("MapHydrant"),
+                    TrashBin => asset!("MapTrashBin"),
+                    Dumpster => asset!("MapDumpster"),
+                    PicnicTable => asset!("MapPicnicTable"),
+                    Vending => asset!("MapVending"),
+                    BusStop => asset!("MapBusStop"),
+                    Cone => asset!("MapCone"),
+                    PortaPotty => asset!("MapPortaPotty"),
+                    Tires => asset!("MapTires"),
+                    Propane => asset!("MapPropane"),
+                    Hoop => asset!("MapHoop"),
+                })
+            })
+            .collect()
+    });
+    all[MAP_MESHES.iter().position(|&k| k == m).unwrap()].clone()
 }
 
 fn u32_at(bytes: &[u8], offset: usize) -> u32 {
@@ -163,7 +292,26 @@ mod tests {
                 );
             }
         }
-        assert_eq!(count, 71, "an exported mesh was omitted from the runtime");
+        assert_eq!(count, 143, "an exported mesh was omitted from the runtime");
+    }
+
+    #[test]
+    fn map_models_are_valid_and_stand_on_the_ground() {
+        for m in MAP_MESHES {
+            let mesh = map_mesh(m);
+            assert!(!mesh.is_empty() && mesh.verts.len() < 5000, "{m:?}: {} verts", mesh.verts.len());
+            assert_eq!(mesh.idx.len() % 3, 0);
+            assert!(mesh.idx.iter().all(|&i| (i as usize) < mesh.verts.len()));
+            for v in &mesh.verts {
+                assert!(Vec3::from(v.pos).is_finite(), "{m:?}");
+                assert!((Vec3::from(v.nrm).length() - 1.0).abs() < 0.001, "{m:?}");
+                assert!(matches!(v.col[3], 0 | 128 | 255), "{m:?}: tint role {}", v.col[3]);
+            }
+            let bb = mesh.bounds();
+            // (a house's foundation reaches as far down as its colliders, for a lot on a slope; furniture stands on the ground)
+            let foot = if matches!(m, MapMesh::Bungalow | MapMesh::Cottage | MapMesh::Diner) { -1.6 } else { 0.0 };
+            assert!((bb.min.y - foot).abs() < 0.01, "{m:?}: lowest point {}", bb.min.y);
+        }
     }
 
     #[test]

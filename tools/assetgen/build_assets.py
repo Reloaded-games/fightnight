@@ -15,10 +15,12 @@ import sys
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import character_models
 import costume_models
+import roster_models
 import character_animations
 import weapon_models
 import vehicle_models
 import environment_models
+import map_models
 from mathutils import Matrix, Vector
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -235,6 +237,11 @@ def foliage():
         bpy.context.collection.objects.link(obj)
         finish_object(obj,material('grass_recolor',(.82,.94,.73),2,True),smooth=False)
 
+def tint_alpha(mat):
+    """Vertex alpha: 255 for parts recoloured with the main colour, or the role a material asks for (128: a second colour)."""
+    tint=mat['engine_tint']
+    return 255 if tint is True or tint==1 else int(tint)
+
 def export_meshes():
     stats={}
     deps=bpy.context.evaluated_depsgraph_get()
@@ -258,7 +265,7 @@ def export_meshes():
                     n=(normal_matrix@mesh.corner_normals[loop].vector).normalized()
                     sway=min(.85,max(0,p.y*.09)) if kind==1 else min(1,max(0,p.y*1.6)) if kind==2 else 0
                     ao=.75+min(.25,max(0,p.y)*.035) if kind in (1,2) else .94
-                    entry=struct.pack('<6f8B',*p,*n,*color,255 if mat['engine_tint'] else 0,round(ao*255),kind,round(sway*255),round(mat['engine_spec']*255))
+                    entry=struct.pack('<6f8B',*p,*n,*color,tint_alpha(mat),round(ao*255),kind,round(sway*255),round(mat['engine_spec']*255))
                     if entry not in lookup:
                         lookup[entry]=len(vertices)
                         vertices.append(entry)
@@ -341,11 +348,13 @@ CLASSIC={
     'vanguard':{'shirt':0xb54b57,'accent':0xe3bd78,'pants':0x343d4b,'backpack':0x495c6b,'skin':0xc98f67,'hair':(1,0x24252c)},
 }
 # Which outfit colour tints each part, as the game's Scene::draw_pose does.
+# Every costume kit, from both kit modules: classic part -> costume mesh.
+KITS={**costume_models.KITS,**roster_models.KITS}
 ROLES={'CharTorso':'shirt','CharArmUp':'shirt','CharArmLow':'shirt','CharTrim':'accent','CharPelvis':'pants','CharLegUp':'pants','CharLegLow':'pants','CharBoot':'boots','CharHead':'skin','CharHand':'skin','CharBackpack':'backpack','Hair':'hair','Headgear':'headgear'}
 
 def dress(rig,bindings,name,hair_style,collection):
     """Weight one roster entry's meshes to the shared rig, with its costume kit's parts swapped in."""
-    kit=costume_models.KITS.get(name,{})
+    kit=KITS.get(name,{})
     parts=[(bone,kit.get(part,part),part,head) for bone,(part,head,_,_) in bindings.items()]
     parts.append(('torso',kit.get('CharTrim','CharTrim'),'CharTrim',(0,.93,0)))
     if hair_style:
@@ -369,7 +378,7 @@ def dress(rig,bindings,name,hair_style,collection):
     return objects
 
 def export_roster(rig,bindings):
-    roster={**CLASSIC,**costume_models.PRESETS}
+    roster={**CLASSIC,**costume_models.PRESETS,**roster_models.PRESETS}
     for name,palette in roster.items():
         style,hair=palette['hair']
         collection=bpy.data.collections.new('Roster_'+name)
@@ -399,7 +408,7 @@ def export_roster(rig,bindings):
 
 def export_libraries():
     """Named prop assemblies remain independently editable in Blender and glTF."""
-    for pack,names,spacing in [('items',[n for n in groups if n.startswith(('Wpn','Item')) or n in ('Pickaxe','AmmoBox','ChestBase','ChestLid')],1.6),('foliage',['Pine0','Oak0','Birch0','Bush0','GrassTuft'],7.0),('vehicles',[n for n in groups if n.startswith('Vehicle')],5.0),('environment',environment_models.GROUPS,5.0)]:
+    for pack,names,spacing in [('items',[n for n in groups if n.startswith(('Wpn','Item')) or n in ('Pickaxe','AmmoBox','ChestBase','ChestLid')],1.6),('foliage',['Pine0','Oak0','Birch0','Bush0','GrassTuft'],7.0),('vehicles',[n for n in groups if n.startswith('Vehicle')],5.0),('environment',environment_models.GROUPS,5.0),('map',map_models.GROUPS,14.0)]:
         bpy.ops.object.select_all(action='DESELECT')
         for i,name in enumerate(names):
             parent=bpy.data.objects.new(name,None)
@@ -417,15 +426,24 @@ def export_libraries():
                     color=0x6ba449 if name=='GrassTuft' else 0x397b3f
                     m.node_tree.nodes.get('Principled BSDF').inputs['Base Color'].default_value=(*map(linear,rgb(color)),1)
                     obj.data.materials[0]=m
+                if pack=='map' and tint_alpha(obj.data.materials[0]):
+                    # (the game picks these colours per copy; the library shows the first wall and roof colours)
+                    m=obj.data.materials[0].copy()
+                    shade=m['engine_rgb'][0]
+                    color=rgb(map_models.PREVIEW_TINT[tint_alpha(m)])
+                    m.node_tree.nodes.get('Principled BSDF').inputs['Base Color'].default_value=(*(linear(c*shade) for c in color),1)
+                    obj.data.materials[0]=m
                 obj.select_set(True)
         bpy.ops.export_scene.gltf(filepath=str(OUT/(pack+'.glb')),export_format='GLB',use_selection=True,export_apply=True,export_animations=False)
 
 def main():
     character_models.build(globals())
     costume_models.build(globals())
+    roster_models.build(globals())
     weapon_models.build(globals())
     vehicle_models.build(globals())
     environment_models.build(globals())
+    map_models.build(globals())
     supplies();foliage()
     stats=export_meshes()
     if 'meshes-only' in sys.argv[sys.argv.index('--')+1:] if '--' in sys.argv else False:
@@ -440,7 +458,7 @@ def main():
     export_libraries()
     bpy.context.scene.world.color=(.08,.08,.08)
     bpy.ops.wm.save_as_mainfile(filepath=str(OUT/'fightnight-cartoon.blend'))
-    manifest={'generator':'Blender '+bpy.app.version_string,'cost':0,'style':'original stylized cartoon battle royale','units':'metres, Y up, forward -Z','characters':roster,'costumes':costume_models.KITS,'animations':[clip for clip,_ in character_animations.CLIPS],'weapons':['AK-47','Pistol','SMG','Pump Shotgun','Bolt Sniper','Rocket Launcher'],'vehicles':['Island Buggy','Island Roadster'],'meshes':stats}
+    manifest={'generator':'Blender '+bpy.app.version_string,'cost':0,'style':'original stylized cartoon battle royale','units':'metres, Y up, forward -Z','characters':roster,'costumes':KITS,'animations':[clip for clip,_ in character_animations.CLIPS],'weapons':['AK-47','Pistol','SMG','Pump Shotgun','Bolt Sniper','Rocket Launcher'],'vehicles':['Island Buggy','Island Roadster'],'map':list(map_models.GROUPS),'meshes':stats}
     (OUT/'manifest.json').write_text(json.dumps(manifest,indent=2)+'\n')
     print('ASSET PACK COMPLETE',len(stats),'meshes',flush=True)
 

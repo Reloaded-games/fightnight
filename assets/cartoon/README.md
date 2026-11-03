@@ -18,6 +18,14 @@ All assets are covered by this repository's MIT license.
   baggy cargo trousers, high-tops, a sling bag and headphones; Mirage a poncho, wrapped
   scarf, bound forearms, satchel with bedroll and brass goggles. A kit replaces only some
   parts (`costume_models.KITS`); head, hands and the rest stay shared.
+- `astra.glb`, `bastion.glb`, `kage.glb`, `corsair.glb`, `ember.glb`, `dusty.glb`, `coral.glb`,
+  `girder.glb`, `ronin.glb`, `volt.glb`: ten more original kits (`roster_models.KITS`), generic
+  battle-royale archetypes drawn in the house style: an astronaut with a bubble helmet and
+  life-support pack, a storybook knight with plume, shield and sword, a ninja in a hood and
+  wrapped gi, a pirate with a tricorn and long coat, a firefighter with turnout coat and air
+  tank, a frontier rider with wide-brimmed hat and bedroll, a diver with mask, snorkel and twin
+  tanks, a builder in hi-vis vest and hard hat, a samurai in lamellar armour with a back banner,
+  and a neon street runner with a glowing visor and light-up boots.
 - `items.glb`: named weapon, consumable and chest assemblies.
 - `WpnAr` is the AK-47, with a curved magazine, wood furniture and distinct
   sights. The pistol, SMG, pump shotgun, bolt sniper and rocket launcher have
@@ -28,12 +36,22 @@ All assets are covered by this repository's MIT license.
 - `foliage.glb`: named trees, bush and curved grass assemblies.
 - `environment.glb`: eight island props: three rock clusters, boulder, stump,
   hay bale, barrel and wooden crate, also embedded in the live game.
-- `meshes/*.fnmesh`: 71 meshes baked to the existing GPU vertex layout.
+- `map.glb`: three original buildings and twelve pieces of street furniture for the towns.
+  The bungalow (gabled front porch with railings, picture window, brick chimney), the
+  cottage (dormer, hooded door, window boxes, fieldstone chimney, round gable window) and
+  the roadside diner (window band of booths, counter with stools, grill, neon cup sign) are
+  shells: the game lays out their wall, floor and roof colliders from the same measurements
+  (`map_models.HOUSES`, `ModelSpec` in `world/buildings.rs`), cuts the same door and window
+  openings, furnishes them and paints each copy from its wall and roof palettes. The street
+  furniture is a mailbox, hydrant, wheelie bin, dumpster, picnic table, vending machine, bus
+  shelter, traffic cone, portable toilet, tyre stack, gas tank and basketball hoop; the towns
+  place it along their streets, greens, yards and car parks.
+- `meshes/*.fnmesh`: 158 meshes baked to the existing GPU vertex layout (143 runtime meshes and the 15 map models).
 - `locomotion.fnmotion`: cyclic keyframes shared by the Blender walk/sprint actions
   and the live gameplay rig. Runtime weapon IK, physics and action blends remain active.
 - `manifest.json`: generator version, triangle counts and byte budgets.
 
-The solo menu offers the four classic outfit palettes, which share one body mesh, and the four
+The solo menu offers the four classic outfit palettes, which share one body mesh, and the fourteen
 costume kits; about half of the bots wear a kit too, in their own random colours. The game
 also supports three hair meshes. Each runtime mesh stays under 5,000 vertices;
 existing distant tree LODs keep the wider island affordable to render.
@@ -48,8 +66,8 @@ python tools/assetgen/verify_assets.py
 scripts/build.ps1
 ```
 
-The generator is split into character, animation, weapon, vehicle and environment modules.
-`render_assets.py -- characters|costumes|costumes-back|weapons|vehicles|environment` renders the exact baked FNM
+The generator is split into character, costume, animation, weapon, vehicle, environment and map modules.
+`render_assets.py -- characters|costumes|costumes-back|weapons|vehicles|environment|map|map-back|map-props` renders the exact baked FNM
 buffers with their game tints for geometry QA. The studio lighting differs
 from gameplay; `docs/screenshots/models-*.png` and gameplay screenshots show
 both views. `test_vehicle_models.py` checks the cockpit clearance in Blender.

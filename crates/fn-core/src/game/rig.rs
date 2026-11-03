@@ -177,13 +177,76 @@ pub fn part_model(o: &Outfit, part: MeshId) -> MeshId {
         (4, CharArmLow) => MirageArmLow,
         (4, CharBoot) => MirageBoot,
         (4, CharBackpack) => MiragePack,
+        (5, CharTorso) => AstraTorso,
+        (5, CharTrim) => AstraTrim,
+        (5, CharArmUp) => AstraArmUp,
+        (5, CharArmLow) => AstraArmLow,
+        (5, CharBoot) => AstraBoot,
+        (5, CharBackpack) => AstraPack,
+        (6, CharTorso) => BastionTorso,
+        (6, CharTrim) => BastionTrim,
+        (6, CharArmUp) => BastionArmUp,
+        (6, CharArmLow) => BastionArmLow,
+        (6, CharLegLow) => BastionGreave,
+        (6, CharBoot) => BastionSabaton,
+        (6, CharBackpack) => BastionPack,
+        (7, CharTorso) => KageTorso,
+        (7, CharTrim) => KageTrim,
+        (7, CharArmLow) => KageWrap,
+        (7, CharLegLow) => KageShin,
+        (7, CharBoot) => KageTabi,
+        (7, CharBackpack) => KageBlade,
+        (8, CharTorso) => CorsairCoat,
+        (8, CharTrim) => CorsairSash,
+        (8, CharArmLow) => CorsairCuff,
+        (8, CharLegLow) => CorsairBootTop,
+        (8, CharBoot) => CorsairBoot,
+        (8, CharBackpack) => CorsairPack,
+        (9, CharTorso) => EmberCoat,
+        (9, CharTrim) => EmberTrim,
+        (9, CharArmUp) => EmberArmUp,
+        (9, CharArmLow) => EmberArmLow,
+        (9, CharLegLow) => EmberShin,
+        (9, CharBoot) => EmberBoot,
+        (9, CharBackpack) => EmberTank,
+        (10, CharTorso) => DustyVest,
+        (10, CharTrim) => DustyBandana,
+        (10, CharPelvis) => DustyBelt,
+        (10, CharBoot) => DustyBoot,
+        (10, CharBackpack) => DustyBedroll,
+        (11, CharTorso) => CoralSuit,
+        (11, CharTrim) => CoralTrim,
+        (11, CharArmUp) => CoralArmUp,
+        (11, CharLegLow) => CoralShin,
+        (11, CharBoot) => CoralBoot,
+        (11, CharBackpack) => CoralTanks,
+        (12, CharTorso) => GirderVest,
+        (12, CharTrim) => GirderTrim,
+        (12, CharPelvis) => GirderBelt,
+        (12, CharLegLow) => GirderShin,
+        (12, CharBoot) => GirderBoot,
+        (12, CharBackpack) => GirderPack,
+        (13, CharTorso) => RoninDo,
+        (13, CharTrim) => RoninTrim,
+        (13, CharArmUp) => RoninSode,
+        (13, CharPelvis) => RoninKusazuri,
+        (13, CharLegLow) => RoninSuneate,
+        (13, CharBackpack) => RoninBanner,
+        (14, CharTorso) => VoltJacket,
+        (14, CharTrim) => VoltTrim,
+        (14, CharArmUp) => VoltArmUp,
+        (14, CharArmLow) => VoltArmLow,
+        (14, CharLegUp) => VoltLegUp,
+        (14, CharBoot) => VoltBoot,
+        (14, CharBackpack) => VoltPack,
         _ => part,
     }
 }
 
 pub fn hair_model(o: &Outfit) -> Option<MeshId> {
-    // the space helmet and the bucket helm close round the whole head
-    if matches!(o.kit, 1 | 2) {
+    // helmets, hoods and masks that close round the whole head: the two space helmets, the bucket helms, the ninja hood, the
+    // fire helmet, the dive hood and the kabuto
+    if matches!(o.kit, 1 | 2 | 5 | 6 | 7 | 9 | 11 | 13) {
         return None;
     }
     hair_mesh(o.hair_style)
@@ -195,6 +258,16 @@ pub fn headgear_model(o: &Outfit) -> Option<MeshId> {
         2 => return Some(MeshId::RivetHelm),
         3 => return Some(MeshId::EchoPhones),
         4 => return Some(MeshId::MirageGoggles),
+        5 => return Some(MeshId::AstraHelmet),
+        6 => return Some(MeshId::BastionHelm),
+        7 => return Some(MeshId::KageHood),
+        8 => return Some(MeshId::CorsairHat),
+        9 => return Some(MeshId::EmberHelmet),
+        10 => return Some(MeshId::DustyHat),
+        11 => return Some(MeshId::CoralMask),
+        12 => return Some(MeshId::GirderHat),
+        13 => return Some(MeshId::RoninKabuto),
+        14 => return Some(MeshId::VoltVisor),
         _ => {}
     }
     match o.headgear {
@@ -772,7 +845,7 @@ mod tests {
     fn costume_kits_swap_only_their_own_parts() {
         use MeshId::*;
         let parts = [CharTorso, CharTrim, CharPelvis, CharHead, CharArmUp, CharArmLow, CharHand, CharLegUp, CharLegLow, CharBoot, CharBackpack];
-        for (index, kit) in (4..8).zip(1..) {
+        for (index, kit) in (4..18).zip(1..) {
             let o = Outfit::preset(index);
             assert_eq!(o.kit, kit);
             let mut swapped = 0;
@@ -787,14 +860,15 @@ mod tests {
             assert_eq!(part_model(&o, CharHead), CharHead);
         }
         assert_eq!(part_model(&Outfit::preset(0), CharTorso), CharTorso);
+        assert_eq!(Outfit::preset(17).kit, KITS - 1);
         // about half of the bots wear a kit, and every kit turns up
         let mut rng = Rng::new(11);
-        let mut seen = [0; 5];
-        for _ in 0..400 {
+        let mut seen = [0; KITS as usize];
+        for _ in 0..2800 {
             seen[Outfit::random(&mut rng).kit as usize] += 1;
         }
-        assert!((140..260).contains(&seen[0]), "{seen:?}");
-        assert!(seen[1..].iter().all(|&n| n > 25), "{seen:?}");
+        assert!((1250..1550).contains(&seen[0]), "{seen:?}");
+        assert!(seen[1..].iter().all(|&n| n > 60), "{seen:?}");
     }
 
     fn actor() -> Actor {

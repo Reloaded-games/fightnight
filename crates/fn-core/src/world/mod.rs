@@ -178,7 +178,22 @@ impl World {
             let boxed = if p.loot.len() >= 2 { Some(brng.below(p.loot.len())) } else { None };
             for (k, l) in p.loot.iter().enumerate() {
                 if Some(k) == boxed && !crowded(&statics, *l, 0.4, 0.8) {
-                    let yaw = brng.below(4) as f32 * std::f32::consts::FRAC_PI_2;
+                    // it opens toward a side where nothing low stands in the way: what it throws out would come to rest on top of
+                    // a petrol pump or a counter (a wall is too tall to land on, so any side facing one will do as well as the next)
+                    let first = brng.below(4);
+                    let clear = |k: usize| {
+                        let a = k as f32 * std::f32::consts::FRAC_PI_2;
+                        let (near, far) = (*l + Vec3::new(a.sin(), 0.0, a.cos()) * 0.6, *l + Vec3::new(a.sin(), 0.0, a.cos()) * 3.5);
+                        let q = Aabb::new(near.min(far) - Vec3::new(1.2, -0.3, 1.2), near.max(far) + Vec3::new(1.2, 2.6, 1.2));
+                        let mut hit = false;
+                        statics.query(&q, |_, c| {
+                            let bb = c.shape.aabb();
+                            hit |= bb.intersects(&q) && bb.max.y < l.y + 2.6;
+                        });
+                        !hit
+                    };
+                    let side = (0..4).map(|i| (first + i) % 4).find(|&k| clear(k)).unwrap_or(first);
+                    let yaw = side as f32 * std::f32::consts::FRAC_PI_2;
                     chest_spots.push(ChestSpot { pos: *l, yaw, building: Some(b.id), kind: ChestKind::AmmoBox });
                 } else {
                     loot_spots.push(LootSpot { pos: *l, building: Some(b.id) });

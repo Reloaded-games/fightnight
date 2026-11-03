@@ -56,17 +56,18 @@ pub struct Outfit {
     pub backpack: Vec3,
     pub glider: Vec3,
     pub accent: Vec3,
-    /// 0 the classic adventurer; 1 Comet, 2 Rivet, 3 Echo, 4 Mirage swap in their own parts (see `rig::part_model`)
+    /// 0 the classic adventurer; 1 Comet, 2 Rivet, 3 Echo, 4 Mirage, 5 Astra, 6 Bastion, 7 Kage, 8 Corsair, 9 Ember, 10 Dusty,
+    /// 11 Coral, 12 Girder, 13 Ronin and 14 Volt swap in their own parts (see `rig::part_model`)
     pub kit: u8,
 }
 
 /// Costume kits a random outfit can draw (0 is the classic adventurer).
-pub const KITS: u8 = 5;
+pub const KITS: u8 = 15;
 
 impl Outfit {
-    /// Original art-directed palettes: the Scout follows the supplied visual reference; 4-7 are the costume kits.
+    /// Original art-directed palettes: the Scout follows the supplied visual reference; 4-17 are the costume kits.
     pub fn preset(index: u8) -> Outfit {
-        if (4..8).contains(&index) {
+        if (4..18).contains(&index) {
             return Outfit::costume(index - 3);
         }
         let (shirt, accent, pants, backpack, skin, hair, hair_style) = match index {
@@ -100,13 +101,24 @@ impl Outfit {
         }
     }
 
-    /// The menu palette of costume kit 1-4, as tools/assetgen/costume_models.py PRESETS exports it.
+    /// The menu palette of a costume kit, as the PRESETS of tools/assetgen/costume_models.py (1-4) and roster_models.py (5-14)
+    /// export it, with the glider colour each suggests.
     fn costume(kit: u8) -> Outfit {
-        let (shirt, accent, pants, backpack, skin, hair, hair_style, boots, headgear) = match kit {
-            1 => (0xf1eee6, 0x2f5fb8, 0xe4e0d8, 0xd9dce2, 0xe8b48a, 0x5a3a1e, 0, 0xf4f1ea, 0xf1eee6),
-            2 => (0x7b5236, 0xc23b2e, 0x4a4d52, 0x5b7a5f, 0xc98f67, 0x24252c, 0, 0x3c3530, 0x8d9aa4),
-            3 => (0x7b4fd6, 0x6a42c0, 0x2e3440, 0x22262e, 0x9c6a45, 0x1d1d22, 1, 0xf1f1ee, 0xf2c94c),
-            _ => (0x4f7f86, 0xc7512f, 0x6b5a3a, 0x8a5a33, 0xc98f67, 0x302820, 3, 0x7a5236, 0x5a3a24),
+        let (shirt, accent, pants, backpack, skin, hair, hair_style, boots, headgear, glider) = match kit {
+            1 => (0xf1eee6, 0x2f5fb8, 0xe4e0d8, 0xd9dce2, 0xe8b48a, 0x5a3a1e, 0, 0xf4f1ea, 0xf1eee6, 0xf07a2a),
+            2 => (0x7b5236, 0xc23b2e, 0x4a4d52, 0x5b7a5f, 0xc98f67, 0x24252c, 0, 0x3c3530, 0x8d9aa4, 0xc23b2e),
+            3 => (0x7b4fd6, 0x6a42c0, 0x2e3440, 0x22262e, 0x9c6a45, 0x1d1d22, 1, 0xf1f1ee, 0xf2c94c, 0x6a42c0),
+            4 => (0x4f7f86, 0xc7512f, 0x6b5a3a, 0x8a5a33, 0xc98f67, 0x302820, 3, 0x7a5236, 0x5a3a24, 0xc7512f),
+            5 => (0xeef0ee, 0xe0662e, 0xe4e7e6, 0xdadee2, 0xa8714b, 0x2a2420, 0, 0xeceeed, 0xf4f4f1, 0x2f6fd0),
+            6 => (0x3f63b8, 0xd8b04a, 0x4a4f5a, 0x3f63b8, 0xe8b48a, 0x6a4a2a, 0, 0xc4ccd4, 0xc4ccd4, 0xd8b04a),
+            7 => (0x23474f, 0xc8312f, 0x1f3a40, 0x2a2422, 0xc98f67, 0x1d1d22, 0, 0x1f2a2e, 0x23474f, 0xc8312f),
+            8 => (0x7c2d34, 0xe3b34c, 0xe8dcc0, 0x9a6a42, 0xc98f67, 0x3a2418, 2, 0x3b2a22, 0x2a2a30, 0x7c2d34),
+            9 => (0xd2b048, 0x2b2b2e, 0xd2b048, 0xc9362e, 0x9c6a45, 0x1d1d22, 0, 0x222428, 0xc9362e, 0xd94a3a),
+            10 => (0xd9cba8, 0xb83a2e, 0x3d5a80, 0x8a6a4a, 0xc98f67, 0x6a4022, 1, 0x6b4128, 0x8a6a46, 0xb83a2e),
+            11 => (0x1f2a36, 0x22b8c8, 0x1f2a36, 0xf2c230, 0x9c6a45, 0x1d1d22, 0, 0x1f2a36, 0x1f2a36, 0x22b8c8),
+            12 => (0x5b7fa8, 0x4a6488, 0x3f4a52, 0x8a5a33, 0xe8b48a, 0x704c29, 3, 0xb07a3c, 0xf2c230, 0xf47a20),
+            13 => (0x8e2a2a, 0x2a2d3a, 0x2a2d3a, 0xe9e2cf, 0xc98f67, 0x1d1d22, 0, 0x2a2522, 0x2a2522, 0x8e2a2a),
+            _ => (0x2c3150, 0xff4fd8, 0x1e2233, 0x3a3f55, 0x9c6a45, 0xd8d0ff, 1, 0xf1f1ee, 0x1c1f2c, 0x40f0ff),
         };
         let color = crate::mesh::hex;
         Outfit {
@@ -120,7 +132,7 @@ impl Outfit {
             boots: color(boots),
             headgear: 0,
             headgear_color: color(headgear),
-            glider: color(if kit == 1 { 0xf07a2a } else { accent }),
+            glider: color(glider),
             kit,
         }
     }

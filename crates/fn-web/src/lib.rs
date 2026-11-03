@@ -55,7 +55,7 @@ fn parse_opts(opts: &str) -> (GameConfig, String) {
                 }
             }
             "name" => cfg.player_name = v.chars().take(18).collect::<String>().trim().to_string(),
-            "outfit" => cfg.player_outfit = match v { "ranger" => 1, "pilot" => 2, "vanguard" => 3, "comet" => 4, "rivet" => 5, "echo" => 6, "mirage" => 7, _ => 0 },
+            "outfit" => cfg.player_outfit = match v { "ranger" => 1, "pilot" => 2, "vanguard" => 3, "comet" => 4, "rivet" => 5, "echo" => 6, "mirage" => 7, "astra" => 8, "bastion" => 9, "kage" => 10, "corsair" => 11, "ember" => 12, "dusty" => 13, "coral" => 14, "girder" => 15, "ronin" => 16, "volt" => 17, _ => 0 },
             "seed" => cfg.seed = v.parse().unwrap_or(1234),
             "map" => cfg.map = fn_core::world::maps::MapKind::from_key(v).unwrap_or_default(),
             "skipbus" => cfg.skip_bus = v == "1",

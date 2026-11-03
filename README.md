@@ -5,7 +5,10 @@ A complete, playable **Fortnite-style battle royale that runs in your browser**,
 are authored in **Blender** and baked into the game. The island, towns, UI icons and sounds are generated
 in code. The [free original cartoon asset pack](assets/cartoon/README.md) includes editable Blender
 source, rigged GLBs and nine animation clips; Scout, Ranger, Pilot and Vanguard are selectable in the menu,
-along with four costume kits with their own silhouettes: Comet, Rivet, Echo and Mirage.
+along with fourteen costume kits with their own silhouettes: Comet, Rivet, Echo, Mirage, Astra (astronaut),
+Bastion (knight), Kage (ninja), Corsair (pirate), Ember (firefighter), Dusty (frontier rider), Coral (diver),
+Girder (builder), Ronin (samurai) and Volt (neon runner). The towns mix Blender-modelled bungalows, cottages and
+roadside diners in with their generated houses, and dress their streets with modelled street furniture.
 The upgraded pack includes sculpted faces/clothing, an AK-47, five other distinct guns,
 and two detailed vehicle bodies with animated steering and wheels.
 The [complete free 3D library](assets/generated/README.md) also provides individual
@@ -75,6 +78,9 @@ and hay bale) are embedded in the game. Rebuild instructions and researched free
 
 ![Upgraded cartoon characters with original clothing and sculpted faces](docs/screenshots/models-characters.png)
 ![The four costume kits: Mirage, Echo, Rivet and Comet](docs/screenshots/models-costumes.png)
+![Ten more costume kits, from Astra the astronaut to Volt the neon runner](docs/screenshots/models-roster.png)
+![Modelled bungalow, cottage and roadside diner](docs/screenshots/models-map.png)
+![Modelled street furniture for the towns](docs/screenshots/models-map-props.png)
 ![Six distinct original weapon models, including the AK-47](docs/screenshots/models-weapons.png)
 ![Island Buggy and Island Roadster](docs/screenshots/models-vehicles.png)
 ![New original island props](docs/screenshots/models-environment.png)

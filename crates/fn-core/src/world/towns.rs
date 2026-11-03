@@ -35,6 +35,8 @@ struct Planner<'a> {
     out: TownOutput,
     /// Expanded footprints (min, max) of everything placed so far.
     fps: Vec<(Vec2, Vec2)>,
+    /// Footprints of the lamp posts and street furniture, which the next piece of furniture keeps clear of.
+    furniture: Vec<(Vec2, Vec2)>,
 }
 
 const STREET_HALF: f32 = 3.4;
@@ -53,6 +55,18 @@ struct Site {
 impl Default for Site {
     fn default() -> Self {
         Site { max_drop: 1.5, on_island: false, sink: false }
+    }
+}
+
+/// The colours the painted body of a piece of street furniture comes in (white: it has none).
+fn furniture_paints(kind: StreetProp) -> &'static [u32] {
+    match kind {
+        StreetProp::TrashBin => &[0x3E7E4E, 0x2F6FB0, 0x5A5F6A],
+        StreetProp::Dumpster => &[0x3E7E4E, 0x2F6FB0, 0xB5463A, 0xD9A23B],
+        StreetProp::Vending => &[0xD6453A, 0x2F6FB0, 0xE07A2F],
+        StreetProp::BusStop => &[0x2F8F8A, 0x3F5F94],
+        StreetProp::PortaPotty => &[0x3A7DC4, 0x3E9E5A, 0xE07A2F],
+        _ => &[0xFFFFFF],
     }
 }
 
@@ -139,6 +153,66 @@ impl<'a> Planner<'a> {
         let g = gen_lamp_post(0xfff0b8);
         let rot = 0;
         self.decor(&g, Vec3::new(pos.x, h, pos.y), rot, None);
+        self.furniture.push((pos - Vec2::splat(0.3), pos + Vec2::splat(0.3)));
+    }
+
+    /// A piece of street furniture at `pos` (x, z), turned `rot` quarter turns, if the ground there is level and dry, off the
+    /// asphalt (cones excepted), and clear of the buildings, the steps up to them, their doorways and the other furniture.
+    fn furniture(&mut self, kind: StreetProp, pos: Vec2, rot: u8) -> bool {
+        let color = *self.rng.pick(furniture_paints(kind));
+        let g = gen_street_prop(kind, color);
+        let half = if rot % 2 == 0 { g.half } else { Vec2::new(g.half.y, g.half.x) } + Vec2::splat(0.25);
+        let (min, max) = (pos - half, pos + half);
+        let (lo, hi) = self.height_range(min, max);
+        if lo < 2.0 || hi - lo > 0.35 || self.lake_conflict(pos, half.max_element()) {
+            return false;
+        }
+        if kind != StreetProp::Cone && self.splat.sample(pos)[CH_ASPHALT] > 0.5 {
+            return false;
+        }
+        let hits = |a: Vec2, b: Vec2| min.x < b.x && max.x > a.x && min.y < b.y && max.y > a.y;
+        let flat = |bb: &Aabb| (Vec2::new(bb.min.x, bb.min.z), Vec2::new(bb.max.x, bb.max.z));
+        // (the way to a door is kept clear as far out as the navigation grid opens a corridor to it, 18 m: the bots walk that
+        // line and do not see a piece of furniture on it)
+        let near = |p: Vec2| p.x > min.x - 1.2 && p.x < max.x + 1.2 && p.y > min.y - 1.2 && p.y < max.y + 1.2;
+        let in_the_way = self.out.buildings.iter().any(|b| {
+            let p = &b.placed;
+            let (i, o) = (Vec2::new(p.door_in.x, p.door_in.z), Vec2::new(p.door_out.x, p.door_out.z));
+            let (a, c) = flat(&p.aabb);
+            let steps = p.steps.as_ref().is_some_and(|s| {
+                let (a, c) = flat(s);
+                hits(a, c)
+            });
+            let way = (o - i).normalize_or_zero();
+            hits(a, c) || steps || (0..36).any(|k| near(i + way * (k as f32 * 0.5)))
+        });
+        // anything taller than a table keeps clear of where the loot of a chest or an ammo box can land (the loot spots of a building
+        // can become ammo boxes): items fly up to 4 m out and would come to rest on top of it
+        let tall = g.height > 1.0;
+        let in_reach = |p: &Vec3| Vec2::new(p.x - pos.x, p.z - pos.y).length() < 4.0 + half.max_element();
+        let near_loot = tall && self.out.buildings.iter().any(|b| b.placed.loot.iter().chain(b.placed.chests.iter().map(|c| &c.0)).any(in_reach));
+        if in_the_way || near_loot || self.furniture.iter().any(|&(a, b)| hits(a, b)) {
+            return false;
+        }
+        self.decor(&g, Vec3::new(pos.x, self.hm.height_at(pos.x, pos.y), pos.y), rot, None);
+        self.furniture.push((min, max));
+        self.fps.push((min, max));
+        true
+    }
+
+    /// Up to `n` of each kind of furniture at random spots within `r` of `c`, turned at random.
+    fn scatter_furniture(&mut self, c: Vec2, r: f32, kinds: &[(StreetProp, usize)]) {
+        for &(kind, n) in kinds {
+            let mut placed = 0;
+            for _ in 0..n * 10 {
+                if placed == n {
+                    break;
+                }
+                let p = c + self.rng.in_disc(r);
+                let rot = self.rng.below(4) as u8;
+                placed += self.furniture(kind, p, rot) as usize;
+            }
+        }
     }
 
     fn street(&mut self, a: Vec2, b: Vec2, half: f32) {
@@ -164,7 +238,11 @@ impl<'a> Planner<'a> {
                 let near = (u).abs() < shop_zone;
                 let shop = kind_hint != Some("house") && near && roll < 0.38;
                 let two = !shop && roll > 1.0 - two_story;
-                let (w, d) = if shop {
+                // a share of the shops and one-storey houses are modelled ones, which come in their own sizes
+                let model = if !two && self.rng.chance(0.3) { Some(if shop { &DINER } else if self.rng.chance(0.4) { &COTTAGE } else { &BUNGALOW }) } else { None };
+                let (w, d) = if let Some(m) = model {
+                    (m.hx * 2.0, m.hz * 2.0)
+                } else if shop {
                     (self.rng.range(9.0, 12.5), self.rng.range(7.5, 9.0))
                 } else if two {
                     (self.rng.range(8.5, 11.5), self.rng.range(9.8, 11.5))
@@ -185,7 +263,9 @@ impl<'a> Planner<'a> {
                 } else {
                     (Vec2::new(c.x + side * off, c.y + u + hw), if side > 0.0 { 3 } else { 1 })
                 };
-                let (geom, name): (Geom, &'static str) = if shop {
+                let (geom, name): (Geom, &'static str) = if let Some(m) = model {
+                    (gen_modeled(&mut self.rng, m), if shop { "shop" } else { "house" })
+                } else if shop {
                     (gen_shop(&mut self.rng, w, d), "shop")
                 } else {
                     let st = random_style(&mut self.rng, if two { 2 } else { 1 });
@@ -199,7 +279,7 @@ impl<'a> Planner<'a> {
 }
 
 pub fn build_towns(layout: &Layout, hm: &Heightmap, splat: &mut Splat, seed: u32) -> TownOutput {
-    let mut pl = Planner { hm, layout, splat, rng: Rng::new(seed as u64 ^ 0x70E75), out: TownOutput::default(), fps: vec![] };
+    let mut pl = Planner { hm, layout, splat, rng: Rng::new(seed as u64 ^ 0x70E75), out: TownOutput::default(), fps: vec![], furniture: vec![] };
     for (pi, poi) in layout.pois.iter().enumerate() {
         match poi.kind {
             PoiKind::Town => plan_town(&mut pl, pi, poi),
@@ -274,6 +354,24 @@ fn plan_town(pl: &mut Planner, pi: usize, poi: &Poi) {
         }
         u += 26.0;
     }
+    // hydrants half way between the lamp posts, a bus stop on the main street by the plaza
+    let mut u = -ext + 19.0;
+    let mut k = 0;
+    while u < ext - 4.0 {
+        if u.abs() > 12.0 {
+            let s = if k % 2 == 0 { 1.0 } else { -1.0 };
+            pl.furniture(StreetProp::Hydrant, Vec2::new(c.x + u, c.y + s * (STREET_HALF + 0.8)), 0);
+            pl.furniture(StreetProp::Hydrant, Vec2::new(c.x - s * (STREET_HALF + 0.8), c.y + u), 0);
+        }
+        u += 26.0;
+        k += 1;
+    }
+    for u in [16.0f32, -16.0, 23.0, -23.0, 30.0, -30.0] {
+        let side = if u > 0.0 { 1.0 } else { -1.0 };
+        if pl.furniture(StreetProp::BusStop, Vec2::new(c.x + u, c.y + side * (STREET_HALF + 1.6)), if side > 0.0 { 2 } else { 0 }) {
+            break;
+        }
+    }
     // water tower as a landmark, if there is room
     let wt = gen_water_tower();
     for k in 0..12 {
@@ -292,6 +390,7 @@ fn plan_coastal(pl: &mut Planner, pi: usize, poi: &Poi) {
     let (a, b) = if along_x { (c - Vec2::new(ext, 0.0), c + Vec2::new(ext, 0.0)) } else { (c - Vec2::new(0.0, ext), c + Vec2::new(0.0, ext)) };
     pl.street(a, b, STREET_HALF);
     pl.street_lots(pi, c, along_x, -ext + 6.0, ext - 14.0, &[], 20.0, 0.1, None);
+    pl.scatter_furniture(c, ext, &[(StreetProp::PicnicTable, 2), (StreetProp::TrashBin, 2)]);
     // lamps
     let mut u = -ext + 8.0;
     while u < ext {
@@ -349,6 +448,7 @@ fn plan_farm(pl: &mut Planner, pi: usize, poi: &Poi) {
     let house = gen_house(&mut pl.rng, 10.0, 8.5, &Style { porch: true, chimney: true, ..st });
     pl.place(&house, c + Vec2::new(14.0, -2.0), 1, pi, "house", 3.0, true);
     pl.place(&gen_silo(), c + Vec2::new(-26.0, -14.0), 0, pi, "silo", 3.0, false);
+    pl.scatter_furniture(c + Vec2::new(14.0, -2.0), 11.0, &[(StreetProp::Propane, 1)]);
     // windmill landmark
     let wm = gen_windmill();
     for k in 0..10 {
@@ -395,6 +495,7 @@ fn plan_lodge(pl: &mut Planner, pi: usize, poi: &Poi) {
         let rot = if to_c.x.abs() > to_c.y.abs() { if to_c.x > 0.0 { 1 } else { 3 } } else if to_c.y > 0.0 { 0 } else { 2 };
         pl.place(&cab, p, rot, pi, "cabin", 3.0, false);
     }
+    pl.scatter_furniture(c, 22.0, &[(StreetProp::PicnicTable, 3), (StreetProp::PortaPotty, 1)]);
 }
 
 /// The house on the island in the middle of a lake (Loot Lake, Lazy Lake).
@@ -422,11 +523,16 @@ fn plan_lakeside(pl: &mut Planner, pi: usize, poi: &Poi) {
         let p = hub + Vec2::new(a.cos(), a.sin()) * ring;
         let to_l = (hub - p).normalize_or_zero();
         let rot = if to_l.x.abs() > to_l.y.abs() { if to_l.x > 0.0 { 1 } else { 3 } } else if to_l.y > 0.0 { 0 } else { 2 };
-        let st = random_style(&mut pl.rng, 1);
-        let (w, d) = (pl.rng.range(7.5, 10.0), pl.rng.range(6.5, 8.5));
-        let g = gen_house(&mut pl.rng, w, d, &Style { porch: true, ..st });
+        let g = if pl.rng.chance(0.4) {
+            gen_cottage(&mut pl.rng)
+        } else {
+            let st = random_style(&mut pl.rng, 1);
+            let (w, d) = (pl.rng.range(7.5, 10.0), pl.rng.range(6.5, 8.5));
+            gen_house(&mut pl.rng, w, d, &Style { porch: true, ..st })
+        };
         pl.place_with(&g, p, rot, pi, "house", 3.0, true, Site { on_island: shore, ..Site::default() });
     }
+    pl.scatter_furniture(hub, ring, &[(StreetProp::PicnicTable, 2)]);
     // dock reaching into the lake
     let dock = gen_dock(11.0);
     for k in 0..16 {
@@ -455,12 +561,17 @@ fn plan_hamlet(pl: &mut Planner, pi: usize, poi: &Poi) {
         let p = c + *off;
         let to_c = (c - p).normalize_or_zero();
         let rot = if to_c.x.abs() > to_c.y.abs() { if to_c.x > 0.0 { 1 } else { 3 } } else if to_c.y > 0.0 { 0 } else { 2 };
-        let st = random_style(&mut pl.rng, 1);
-        let (w, d) = (pl.rng.range(7.0, 9.5), pl.rng.range(6.0, 8.0));
-        let g = gen_house(&mut pl.rng, w, d, &st);
+        let g = if pl.rng.chance(0.5) {
+            gen_cottage(&mut pl.rng)
+        } else {
+            let st = random_style(&mut pl.rng, 1);
+            let (w, d) = (pl.rng.range(7.0, 9.5), pl.rng.range(6.0, 8.0));
+            gen_house(&mut pl.rng, w, d, &st)
+        };
         pl.place(&g, p, rot, pi, "house", 3.0, true);
     }
     pl.splat.paint_disc(c, 5.5, CH_DIRT, EDGE_RAMP);
+    pl.scatter_furniture(c, 10.0, &[(StreetProp::PicnicTable, 1)]);
 }
 
 fn plan_station(pl: &mut Planner, pi: usize, poi: &Poi) {
@@ -472,9 +583,10 @@ fn plan_station(pl: &mut Planner, pi: usize, poi: &Poi) {
     let off = 12.0;
     let (cp, rot) = if along_x { (Vec2::new(c.x, c.y + off), 2) } else { (Vec2::new(c.x + off, c.y), 3) };
     pl.place(&canopy, cp, rot, pi, "station", 2.0, false);
-    let shop = gen_shop(&mut pl.rng, 11.0, 8.0);
+    let shop = if pl.rng.chance(0.5) { gen_diner(&mut pl.rng) } else { gen_shop(&mut pl.rng, 11.0, 8.0) };
     let (sp, srot) = if along_x { (Vec2::new(c.x + 17.0, c.y - 11.0), 0) } else { (Vec2::new(c.x - 11.0, c.y + 17.0), 1) };
     pl.place(&shop, sp, srot, pi, "shop", 2.0, false);
+    pl.scatter_furniture(c, 24.0, &[(StreetProp::Propane, 1), (StreetProp::PicnicTable, 1), (StreetProp::Cone, 3)]);
     for k in 0..4 {
         let p = c + Vec2::new(pl.rng.range(-20.0, 20.0), pl.rng.range(-20.0, 20.0));
         let kind = if k % 2 == 0 { PropKind::Barrel } else { PropKind::Crate };
@@ -583,10 +695,20 @@ fn plan_suburb(pl: &mut Planner, pi: usize, poi: &Poi) {
             continue;
         }
         let two = pl.rng.chance(0.35);
-        let st = random_style(&mut pl.rng, if two { 2 } else { 1 });
-        let (w, dd) = if two { (pl.rng.range(8.5, 10.5), pl.rng.range(9.8, 11.0)) } else { (pl.rng.range(7.5, 10.0), pl.rng.range(6.5, 8.5)) };
-        let g = gen_house(&mut pl.rng, w, dd, &st);
+        let g = if !two && pl.rng.chance(0.4) {
+            gen_bungalow(&mut pl.rng)
+        } else {
+            let st = random_style(&mut pl.rng, if two { 2 } else { 1 });
+            let (w, dd) = if two { (pl.rng.range(8.5, 10.5), pl.rng.range(9.8, 11.0)) } else { (pl.rng.range(7.5, 10.0), pl.rng.range(6.5, 8.5)) };
+            gen_house(&mut pl.rng, w, dd, &st)
+        };
         pl.place(&g, c + d * houses_r, facing_rot(-d), pi, "house", 2.0, true);
+    }
+    // on the green: a basketball hoop facing the fountain, and picnic tables either side of it
+    let green = (ring - STREET_HALF - 2.4).min(10.5);
+    pl.furniture(StreetProp::Hoop, c + Vec2::new(0.0, green), 2);
+    for d in [Vec2::X, -Vec2::X] {
+        pl.furniture(StreetProp::PicnicTable, c + d * green, 1);
     }
     // more houses along the streets out, in a big enough place
     if r > 62.0 {
@@ -655,6 +777,8 @@ fn plan_industrial(pl: &mut Planner, pi: usize, poi: &Poi) {
         }
     }
     place_containers(pl, c, r * 0.55, 8);
+    use StreetProp::*;
+    pl.scatter_furniture(c, r * 0.6, &[(Dumpster, 3), (Tires, 2), (Propane, 1), (PortaPotty, 2), (Cone, 6)]);
 }
 
 /// `n` shipping containers lying about within `r` of `c`, some stacked two high.
@@ -744,6 +868,7 @@ fn plan_junkyard(pl: &mut Planner, pi: usize, poi: &Poi) {
         }
     }
     place_containers(pl, c, r * 0.7, 4);
+    pl.scatter_furniture(c, r * 0.75, &[(StreetProp::Tires, 6), (StreetProp::PortaPotty, 1)]);
 }
 
 /// The research site on the floor of a meteor crater: two labs and containers (Dusty Divot).
@@ -757,6 +882,7 @@ fn plan_crater(pl: &mut Planner, pi: usize, poi: &Poi) {
         pl.place(&g, c + off, rot, pi, "warehouse", 1.5, false);
     }
     place_containers(pl, c, r * 0.5, 6);
+    pl.scatter_furniture(c, r * 0.5, &[(StreetProp::Cone, 4), (StreetProp::PortaPotty, 1), (StreetProp::Propane, 1)]);
 }
 
 /// Cabins on the dry ground in the middle of a swamp, boardwalks out over the water (Moisty Mire).
@@ -831,6 +957,13 @@ fn plan_retail(pl: &mut Planner, pi: usize, poi: &Poi) {
     for k in 0..4 {
         let p = c + along * (-span + 6.0 + k as f32 * (span * 2.0 - 12.0) / 3.0) + across * (STREET_HALF + park * 0.5);
         pl.lamp(p);
+    }
+    let behind = STREET_HALF + park + 1.2 + 9.0 + 1.6;
+    for k in 0..3 {
+        let p = c + along * (-span * 0.7 + k as f32 * span * 0.7) + across * behind;
+        pl.furniture(StreetProp::Dumpster, p, facing_rot(across));
+        let q = c + along * (-span * 0.55 + k as f32 * span * 0.55) + across * (STREET_HALF + park * 0.5 + 2.0);
+        pl.furniture(StreetProp::Cone, q, 0);
     }
     // houses along the far side of the main street and both sides of the cross street
     pl.street_lots(pi, c, poi.axis_x, -ext + 6.0, ext - 14.0, &[(-10.0, 10.0)], 0.0, 0.3, Some("house"));

@@ -11,7 +11,17 @@
     "comet",
     "rivet",
     "echo",
-    "mirage"
+    "mirage",
+    "astra",
+    "bastion",
+    "kage",
+    "corsair",
+    "ember",
+    "dusty",
+    "coral",
+    "girder",
+    "ronin",
+    "volt"
   ],
   "costumes": {
     "comet": {
@@ -47,6 +57,98 @@
       "CharBoot": "MirageBoot",
       "CharBackpack": "MiragePack",
       "Headgear": "MirageGoggles"
+    },
+    "astra": {
+      "CharTorso": "AstraTorso",
+      "CharTrim": "AstraTrim",
+      "CharArmUp": "AstraArmUp",
+      "CharArmLow": "AstraArmLow",
+      "CharBoot": "AstraBoot",
+      "CharBackpack": "AstraPack",
+      "Headgear": "AstraHelmet"
+    },
+    "bastion": {
+      "CharTorso": "BastionTorso",
+      "CharTrim": "BastionTrim",
+      "CharArmUp": "BastionArmUp",
+      "CharArmLow": "BastionArmLow",
+      "CharLegLow": "BastionGreave",
+      "CharBoot": "BastionSabaton",
+      "CharBackpack": "BastionPack",
+      "Headgear": "BastionHelm"
+    },
+    "kage": {
+      "CharTorso": "KageTorso",
+      "CharTrim": "KageTrim",
+      "CharArmLow": "KageWrap",
+      "CharLegLow": "KageShin",
+      "CharBoot": "KageTabi",
+      "CharBackpack": "KageBlade",
+      "Headgear": "KageHood"
+    },
+    "corsair": {
+      "CharTorso": "CorsairCoat",
+      "CharTrim": "CorsairSash",
+      "CharArmLow": "CorsairCuff",
+      "CharLegLow": "CorsairBootTop",
+      "CharBoot": "CorsairBoot",
+      "CharBackpack": "CorsairPack",
+      "Headgear": "CorsairHat"
+    },
+    "ember": {
+      "CharTorso": "EmberCoat",
+      "CharTrim": "EmberTrim",
+      "CharArmUp": "EmberArmUp",
+      "CharArmLow": "EmberArmLow",
+      "CharLegLow": "EmberShin",
+      "CharBoot": "EmberBoot",
+      "CharBackpack": "EmberTank",
+      "Headgear": "EmberHelmet"
+    },
+    "dusty": {
+      "CharTorso": "DustyVest",
+      "CharTrim": "DustyBandana",
+      "CharPelvis": "DustyBelt",
+      "CharBoot": "DustyBoot",
+      "CharBackpack": "DustyBedroll",
+      "Headgear": "DustyHat"
+    },
+    "coral": {
+      "CharTorso": "CoralSuit",
+      "CharTrim": "CoralTrim",
+      "CharArmUp": "CoralArmUp",
+      "CharLegLow": "CoralShin",
+      "CharBoot": "CoralBoot",
+      "CharBackpack": "CoralTanks",
+      "Headgear": "CoralMask"
+    },
+    "girder": {
+      "CharTorso": "GirderVest",
+      "CharTrim": "GirderTrim",
+      "CharPelvis": "GirderBelt",
+      "CharLegLow": "GirderShin",
+      "CharBoot": "GirderBoot",
+      "CharBackpack": "GirderPack",
+      "Headgear": "GirderHat"
+    },
+    "ronin": {
+      "CharTorso": "RoninDo",
+      "CharTrim": "RoninTrim",
+      "CharArmUp": "RoninSode",
+      "CharPelvis": "RoninKusazuri",
+      "CharLegLow": "RoninSuneate",
+      "CharBackpack": "RoninBanner",
+      "Headgear": "RoninKabuto"
+    },
+    "volt": {
+      "CharTorso": "VoltJacket",
+      "CharTrim": "VoltTrim",
+      "CharArmUp": "VoltArmUp",
+      "CharArmLow": "VoltArmLow",
+      "CharLegUp": "VoltLegUp",
+      "CharBoot": "VoltBoot",
+      "CharBackpack": "VoltPack",
+      "Headgear": "VoltVisor"
     }
   },
   "animations": [
@@ -71,6 +173,23 @@
   "vehicles": [
     "Island Buggy",
     "Island Roadster"
+  ],
+  "map": [
+    "MapBungalow",
+    "MapCottage",
+    "MapDiner",
+    "MapMailbox",
+    "MapHydrant",
+    "MapTrashBin",
+    "MapDumpster",
+    "MapPicnicTable",
+    "MapVending",
+    "MapBusStop",
+    "MapCone",
+    "MapPortaPotty",
+    "MapTires",
+    "MapPropane",
+    "MapHoop"
   ],
   "meshes": {
     "CharTorso": {
@@ -273,6 +392,366 @@
       "triangles": 948,
       "bytes": 27004
     },
+    "AstraTorso": {
+      "vertices": 1794,
+      "triangles": 2872,
+      "bytes": 91884
+    },
+    "AstraTrim": {
+      "vertices": 1792,
+      "triangles": 1880,
+      "bytes": 79916
+    },
+    "AstraArmUp": {
+      "vertices": 1088,
+      "triangles": 1844,
+      "bytes": 56956
+    },
+    "AstraArmLow": {
+      "vertices": 808,
+      "triangles": 1172,
+      "bytes": 39932
+    },
+    "AstraBoot": {
+      "vertices": 778,
+      "triangles": 1216,
+      "bytes": 39500
+    },
+    "AstraPack": {
+      "vertices": 2008,
+      "triangles": 1708,
+      "bytes": 84764
+    },
+    "AstraHelmet": {
+      "vertices": 2310,
+      "triangles": 3936,
+      "bytes": 121164
+    },
+    "BastionTorso": {
+      "vertices": 1178,
+      "triangles": 1900,
+      "bytes": 60508
+    },
+    "BastionTrim": {
+      "vertices": 624,
+      "triangles": 1236,
+      "bytes": 34812
+    },
+    "BastionArmUp": {
+      "vertices": 1510,
+      "triangles": 2980,
+      "bytes": 84092
+    },
+    "BastionArmLow": {
+      "vertices": 964,
+      "triangles": 1896,
+      "bytes": 53612
+    },
+    "BastionGreave": {
+      "vertices": 948,
+      "triangles": 1872,
+      "bytes": 52812
+    },
+    "BastionSabaton": {
+      "vertices": 544,
+      "triangles": 1064,
+      "bytes": 30188
+    },
+    "BastionPack": {
+      "vertices": 1300,
+      "triangles": 1596,
+      "bytes": 60764
+    },
+    "BastionHelm": {
+      "vertices": 1646,
+      "triangles": 3240,
+      "bytes": 91564
+    },
+    "KageTorso": {
+      "vertices": 582,
+      "triangles": 1098,
+      "bytes": 31812
+    },
+    "KageTrim": {
+      "vertices": 272,
+      "triangles": 524,
+      "bytes": 15004
+    },
+    "KageWrap": {
+      "vertices": 676,
+      "triangles": 1336,
+      "bytes": 37676
+    },
+    "KageShin": {
+      "vertices": 844,
+      "triangles": 1676,
+      "bytes": 47132
+    },
+    "KageTabi": {
+      "vertices": 1464,
+      "triangles": 1624,
+      "bytes": 66348
+    },
+    "KageBlade": {
+      "vertices": 614,
+      "triangles": 856,
+      "bytes": 29932
+    },
+    "KageHood": {
+      "vertices": 1366,
+      "triangles": 2700,
+      "bytes": 76124
+    },
+    "CorsairCoat": {
+      "vertices": 2314,
+      "triangles": 3572,
+      "bytes": 116924
+    },
+    "CorsairSash": {
+      "vertices": 288,
+      "triangles": 548,
+      "bytes": 15804
+    },
+    "CorsairCuff": {
+      "vertices": 386,
+      "triangles": 752,
+      "bytes": 21388
+    },
+    "CorsairBootTop": {
+      "vertices": 272,
+      "triangles": 532,
+      "bytes": 15100
+    },
+    "CorsairBoot": {
+      "vertices": 904,
+      "triangles": 824,
+      "bytes": 38828
+    },
+    "CorsairPack": {
+      "vertices": 480,
+      "triangles": 912,
+      "bytes": 26316
+    },
+    "CorsairHat": {
+      "vertices": 1468,
+      "triangles": 2920,
+      "bytes": 82028
+    },
+    "EmberCoat": {
+      "vertices": 1794,
+      "triangles": 1920,
+      "bytes": 80460
+    },
+    "EmberTrim": {
+      "vertices": 136,
+      "triangles": 218,
+      "bytes": 6980
+    },
+    "EmberArmUp": {
+      "vertices": 240,
+      "triangles": 468,
+      "bytes": 13308
+    },
+    "EmberArmLow": {
+      "vertices": 236,
+      "triangles": 456,
+      "bytes": 13036
+    },
+    "EmberShin": {
+      "vertices": 276,
+      "triangles": 454,
+      "bytes": 14292
+    },
+    "EmberBoot": {
+      "vertices": 414,
+      "triangles": 804,
+      "bytes": 22908
+    },
+    "EmberTank": {
+      "vertices": 1980,
+      "triangles": 2596,
+      "bytes": 94524
+    },
+    "EmberHelmet": {
+      "vertices": 2414,
+      "triangles": 4552,
+      "bytes": 131884
+    },
+    "DustyVest": {
+      "vertices": 1588,
+      "triangles": 2488,
+      "bytes": 80684
+    },
+    "DustyBandana": {
+      "vertices": 406,
+      "triangles": 726,
+      "bytes": 21716
+    },
+    "DustyBelt": {
+      "vertices": 1368,
+      "triangles": 980,
+      "bytes": 55548
+    },
+    "DustyBoot": {
+      "vertices": 1176,
+      "triangles": 1324,
+      "bytes": 53532
+    },
+    "DustyBedroll": {
+      "vertices": 624,
+      "triangles": 1196,
+      "bytes": 34332
+    },
+    "DustyHat": {
+      "vertices": 1498,
+      "triangles": 2960,
+      "bytes": 83468
+    },
+    "CoralSuit": {
+      "vertices": 2334,
+      "triangles": 3312,
+      "bytes": 114444
+    },
+    "CoralTrim": {
+      "vertices": 428,
+      "triangles": 840,
+      "bytes": 23788
+    },
+    "CoralArmUp": {
+      "vertices": 240,
+      "triangles": 468,
+      "bytes": 13308
+    },
+    "CoralShin": {
+      "vertices": 232,
+      "triangles": 370,
+      "bytes": 11876
+    },
+    "CoralBoot": {
+      "vertices": 672,
+      "triangles": 1320,
+      "bytes": 37356
+    },
+    "CoralTanks": {
+      "vertices": 1668,
+      "triangles": 2960,
+      "bytes": 88908
+    },
+    "CoralMask": {
+      "vertices": 2306,
+      "triangles": 3926,
+      "bytes": 120916
+    },
+    "GirderVest": {
+      "vertices": 1760,
+      "triangles": 3132,
+      "bytes": 93916
+    },
+    "GirderTrim": {
+      "vertices": 288,
+      "triangles": 476,
+      "bytes": 14940
+    },
+    "GirderBelt": {
+      "vertices": 1504,
+      "triangles": 1048,
+      "bytes": 60716
+    },
+    "GirderShin": {
+      "vertices": 466,
+      "triangles": 916,
+      "bytes": 25916
+    },
+    "GirderBoot": {
+      "vertices": 642,
+      "triangles": 1252,
+      "bytes": 35580
+    },
+    "GirderPack": {
+      "vertices": 1488,
+      "triangles": 1012,
+      "bytes": 59772
+    },
+    "GirderHat": {
+      "vertices": 1746,
+      "triangles": 3080,
+      "bytes": 92844
+    },
+    "RoninDo": {
+      "vertices": 1234,
+      "triangles": 2232,
+      "bytes": 66284
+    },
+    "RoninTrim": {
+      "vertices": 364,
+      "triangles": 720,
+      "bytes": 20300
+    },
+    "RoninSode": {
+      "vertices": 802,
+      "triangles": 1512,
+      "bytes": 43820
+    },
+    "RoninKusazuri": {
+      "vertices": 992,
+      "triangles": 1896,
+      "bytes": 54508
+    },
+    "RoninSuneate": {
+      "vertices": 438,
+      "triangles": 766,
+      "bytes": 23220
+    },
+    "RoninBanner": {
+      "vertices": 1200,
+      "triangles": 1080,
+      "bytes": 51372
+    },
+    "RoninKabuto": {
+      "vertices": 2400,
+      "triangles": 4068,
+      "bytes": 125628
+    },
+    "VoltJacket": {
+      "vertices": 1096,
+      "triangles": 1500,
+      "bytes": 53084
+    },
+    "VoltTrim": {
+      "vertices": 272,
+      "triangles": 540,
+      "bytes": 15196
+    },
+    "VoltArmUp": {
+      "vertices": 626,
+      "triangles": 1240,
+      "bytes": 34924
+    },
+    "VoltArmLow": {
+      "vertices": 632,
+      "triangles": 604,
+      "bytes": 27484
+    },
+    "VoltLegUp": {
+      "vertices": 660,
+      "triangles": 660,
+      "bytes": 29052
+    },
+    "VoltBoot": {
+      "vertices": 582,
+      "triangles": 812,
+      "bytes": 28380
+    },
+    "VoltPack": {
+      "vertices": 1192,
+      "triangles": 748,
+      "bytes": 47132
+    },
+    "VoltVisor": {
+      "vertices": 564,
+      "triangles": 1096,
+      "bytes": 31212
+    },
     "WpnAr": {
       "vertices": 3482,
       "triangles": 2588,
@@ -367,6 +846,81 @@
       "vertices": 1022,
       "triangles": 440,
       "bytes": 37996
+    },
+    "MapBungalow": {
+      "vertices": 4291,
+      "triangles": 2898,
+      "bytes": 172100
+    },
+    "MapCottage": {
+      "vertices": 3620,
+      "triangles": 2750,
+      "bytes": 148852
+    },
+    "MapDiner": {
+      "vertices": 3994,
+      "triangles": 3356,
+      "bytes": 168092
+    },
+    "MapMailbox": {
+      "vertices": 216,
+      "triangles": 172,
+      "bytes": 8988
+    },
+    "MapHydrant": {
+      "vertices": 242,
+      "triangles": 440,
+      "bytes": 13036
+    },
+    "MapTrashBin": {
+      "vertices": 204,
+      "triangles": 180,
+      "bytes": 8700
+    },
+    "MapDumpster": {
+      "vertices": 424,
+      "triangles": 348,
+      "bytes": 17756
+    },
+    "MapPicnicTable": {
+      "vertices": 408,
+      "triangles": 204,
+      "bytes": 15516
+    },
+    "MapVending": {
+      "vertices": 640,
+      "triangles": 640,
+      "bytes": 28172
+    },
+    "MapBusStop": {
+      "vertices": 408,
+      "triangles": 204,
+      "bytes": 15516
+    },
+    "MapCone": {
+      "vertices": 96,
+      "triangles": 144,
+      "bytes": 4812
+    },
+    "MapPortaPotty": {
+      "vertices": 432,
+      "triangles": 320,
+      "bytes": 17676
+    },
+    "MapTires": {
+      "vertices": 544,
+      "triangles": 1072,
+      "bytes": 30284
+    },
+    "MapPropane": {
+      "vertices": 442,
+      "triangles": 684,
+      "bytes": 22364
+    },
+    "MapHoop": {
+      "vertices": 356,
+      "triangles": 444,
+      "bytes": 16732
     },
     "ItemShieldMini": {
       "vertices": 674,
