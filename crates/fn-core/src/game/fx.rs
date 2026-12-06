@@ -56,6 +56,8 @@ pub struct Fx {
     /// The actor whose hits show damage numbers: the one the player sees the match through.
     pub local: usize,
     rng: Rng,
+    /// Seconds since the trails (slide dust, the rush of air in a dive) last put out a puff.
+    trail: f32,
 }
 
 const MAX_PARTS: usize = 5000;
@@ -72,7 +74,7 @@ fn lerp4(a: [f32; 4], b: [f32; 4], t: f32) -> [f32; 4] {
 
 impl Fx {
     pub fn new() -> Self {
-        Self { parts: Vec::with_capacity(1024), tracers: vec![], numbers: vec![], local: 0, rng: Rng::new(0xFA11) }
+        Self { parts: Vec::with_capacity(1024), tracers: vec![], numbers: vec![], local: 0, rng: Rng::new(0xFA11), trail: 0.0 }
     }
 
     pub fn count(&self) -> usize {
@@ -189,13 +191,135 @@ impl Fx {
         self.spawn(pos, Vec3::Y * 0.5, 0.3, 1.4 * power * 0.3, 0.7, [0.7, 0.65, 0.55, 0.4], [0.7, 0.65, 0.55, 0.0], shape::SMOKE, false, -0.2, 1.5);
     }
 
+    /// A burst of dust low over the ground, spreading outwards (and along `drift`).
+    fn ground_dust(&mut self, pos: Vec3, drift: Vec3, n: usize, size: f32, color: [f32; 3]) {
+        for _ in 0..n {
+            let a = self.rng.range(0.0, std::f32::consts::TAU);
+            let v = Vec3::new(a.cos(), 0.25, a.sin()) * self.rng.range(0.6, 1.8) + drift;
+            let life = self.rng.range(0.45, 0.8);
+            let s = size * self.rng.range(0.7, 1.2);
+            self.spawn(pos + Vec3::Y * 0.12, v, s * 0.4, s, life, [color[0], color[1], color[2], 0.42], [color[0], color[1], color[2], 0.0], shape::SMOKE, false, -0.4, 2.2);
+        }
+    }
+
+    /// A spent case flicked out of the gun, to the shooter's right.
+    fn shell_casing(&mut self, muzzle: Vec3, dir: Vec3, right: Vec3, weapon: WeaponKind) {
+        let (back, size, col) = match weapon {
+            WeaponKind::Pistol => (0.2, 0.03, [0.95, 0.72, 0.25, 1.0]),
+            WeaponKind::Smg => (0.35, 0.03, [0.95, 0.72, 0.25, 1.0]),
+            WeaponKind::AssaultRifle => (0.55, 0.035, [0.95, 0.72, 0.25, 1.0]),
+            WeaponKind::Shotgun => (0.5, 0.05, [0.85, 0.2, 0.15, 1.0]),
+            WeaponKind::Sniper => (0.75, 0.045, [0.95, 0.72, 0.25, 1.0]),
+            WeaponKind::RocketLauncher => return,
+        };
+        let v = right * self.rng.range(1.8, 2.8) + Vec3::Y * self.rng.range(1.6, 2.6) - dir * self.rng.range(0.2, 0.9);
+        self.spawn(muzzle - dir * back, v, size, size * 0.9, 0.7, col, [col[0] * 0.6, col[1] * 0.6, col[2] * 0.6, 0.0], shape::GLOW, false, 13.0, 0.4);
+    }
+
+    /// What goes on for as long as it lasts rather than at one moment: the dust a slide drags along, the air
+    /// rushing past somebody who is falling out of the sky (call once a frame).
+    pub fn ambient(&mut self, actors: &[Actor], dt: f32) {
+        self.trail += dt;
+        if self.trail < 0.035 {
+            return;
+        }
+        self.trail = 0.0;
+        for a in actors {
+            if !a.alive {
+                continue;
+            }
+            if a.mode == MoveMode::Ground && a.on_ground && a.sliding() {
+                let v = Vec3::new(a.vel.x, 0.0, a.vel.z);
+                let k = (v.length() / 10.0).clamp(0.3, 1.2);
+                let back = -v.normalize_or_zero() * 0.3;
+                self.ground_dust(a.pos + back, v * 0.12, 1, 0.75 * k, [0.74, 0.68, 0.56]);
+                // grit thrown up by the boots
+                let side = Vec3::new(self.rng.range(-1.0, 1.0), self.rng.range(0.8, 2.2), self.rng.range(-1.0, 1.0));
+                self.spawn(a.pos + Vec3::Y * 0.08, v * 0.25 + side, 0.05, 0.03, 0.4, [0.55, 0.47, 0.33, 1.0], [0.55, 0.47, 0.33, 0.0], shape::GLOW, false, 12.0, 0.5);
+            }
+        }
+        // motes of pollen and dust drifting in the sunlight around whoever the player sees the match through
+        if let Some(a) = actors.get(self.local).filter(|a| matches!(a.mode, MoveMode::Ground | MoveMode::Swim)) {
+            if self.rng.chance(0.4) {
+                let at = a.pos + Vec3::new(self.rng.range(-20.0, 20.0), self.rng.range(0.3, 7.0), self.rng.range(-20.0, 20.0));
+                let drift = Vec3::new(0.35 + self.rng.range(-0.25, 0.25), self.rng.range(-0.08, 0.14), 0.15 + self.rng.range(-0.25, 0.25));
+                let size = self.rng.range(0.014, 0.032);
+                let life = self.rng.range(4.0, 7.0);
+                self.spawn(at, drift, size, size * 0.8, life, [0.9, 0.84, 0.52, 0.6], [0.9, 0.84, 0.52, 0.0], shape::GLOW, true, 0.0, 0.0);
+            }
+        }
+        // the dive: streaks of air racing up past the body of whoever the player sees the match through
+        if let Some(a) = actors.get(self.local).filter(|a| a.alive && a.mode == MoveMode::Freefall) {
+            let speed = a.vel.length();
+            if speed > 20.0 {
+                let dir = a.vel / speed;
+                for _ in 0..3 {
+                    let ang = self.rng.range(0.0, std::f32::consts::TAU);
+                    let r = self.rng.range(1.6, 5.5);
+                    let side = Vec3::new(ang.cos(), 0.0, ang.sin()) * r;
+                    let pos = a.pos + Vec3::Y * 1.0 + side + dir * self.rng.range(4.0, 14.0);
+                    let c = 0.5 + 0.5 * (speed / 60.0).min(1.0);
+                    let v = a.vel * 0.25 - dir * self.rng.range(16.0, 30.0);
+                    self.spark(pos, v, 0.035, 0.32, [c, c, c * 1.1, 0.5], 0.0);
+                }
+            }
+        }
+    }
+
     pub fn on_event(&mut self, e: &Event, actors: &[Actor], _time: f32) {
         match e {
             Event::Shot { actor, pos, weapon, .. } => {
                 if let Some(a) = actors.get(*actor) {
-                    self.muzzle_flash(*pos, look_dir(a.yaw, a.pitch), *weapon);
+                    let dir = look_dir(a.yaw, a.pitch);
+                    self.muzzle_flash(*pos, dir, *weapon);
+                    self.shell_casing(*pos, dir, yaw_right(a.yaw), *weapon);
                 }
             }
+            Event::Slide { pos, surface, .. } => {
+                let c = match surface {
+                    Surface::Sand => [0.86, 0.78, 0.58],
+                    Surface::Stone | Surface::Metal => [0.72, 0.72, 0.74],
+                    Surface::Wood => [0.75, 0.62, 0.45],
+                    Surface::Water => [0.85, 0.92, 1.0],
+                    Surface::Grass => [0.62, 0.6, 0.42],
+                };
+                self.ground_dust(*pos, Vec3::ZERO, 7, 1.0, c);
+            }
+            Event::Mantle { pos, .. } => self.ground_dust(*pos, Vec3::ZERO, 4, 0.6, [0.75, 0.72, 0.66]),
+            Event::ShieldBreak { pos, .. } => {
+                // the shield bursts: a blue flash, a ring racing outwards and shards flying off
+                self.spawn(*pos, Vec3::ZERO, 0.5, 2.6, 0.22, [0.9, 2.2, 4.5, 1.0], [0.2, 0.7, 2.0, 0.0], shape::GLOW, true, 0.0, 0.0);
+                self.spawn(*pos, Vec3::ZERO, 0.4, 3.4, 0.4, [0.8, 1.8, 3.6, 0.9], [0.2, 0.6, 1.6, 0.0], shape::RING, true, 0.0, 0.0);
+                for _ in 0..22 {
+                    let v = self.rand_dir() * self.rng.range(3.0, 9.0) + Vec3::Y * 1.5;
+                    self.spark(*pos, v, 0.06, 0.45, [0.7, 1.8, 3.6, 1.0], 9.0);
+                }
+                for _ in 0..10 {
+                    let v = self.rand_dir() * self.rng.range(1.0, 4.0) + Vec3::Y * 1.0;
+                    let s = self.rng.range(0.1, 0.2);
+                    self.spawn(*pos, v, s, s * 0.3, 0.6, [0.9, 2.0, 3.6, 1.0], [0.3, 0.8, 1.8, 0.0], shape::STAR, true, 6.0, 1.0);
+                }
+            }
+            Event::Collapse { pos, count } => {
+                // a pall of dust over what is coming down
+                let k = (*count as f32 / 6.0).clamp(0.5, 2.0);
+                for _ in 0..(10.0 * k) as usize {
+                    let v = Vec3::new(self.rng.range(-3.0, 3.0), self.rng.range(0.5, 2.5), self.rng.range(-3.0, 3.0));
+                    let life = self.rng.range(1.2, 2.2);
+                    self.spawn(*pos + v * 0.5, v, 1.2, 4.5, life, [0.74, 0.7, 0.62, 0.5], [0.74, 0.7, 0.62, 0.0], shape::SMOKE, false, -0.2, 1.3);
+                }
+            }
+            Event::Footstep { pos, surface, .. } => match surface {
+                // feet kick up a little of what they run on
+                Surface::Sand => self.ground_dust(*pos, Vec3::ZERO, 1, 0.42, [0.86, 0.78, 0.58]),
+                Surface::Water => {
+                    for _ in 0..4 {
+                        let v = Vec3::new(self.rng.range(-1.2, 1.2), self.rng.range(1.5, 3.2), self.rng.range(-1.2, 1.2));
+                        self.spawn(*pos + Vec3::Y * 0.1, v, 0.07, 0.03, 0.45, [0.85, 0.93, 1.0, 0.8], [0.85, 0.93, 1.0, 0.0], shape::GLOW, false, 12.0, 0.4);
+                    }
+                }
+                _ => {}
+            },
             Event::Tracer { from, to, weapon } => {
                 let len = from.distance(*to);
                 if len > 2.0 {
@@ -456,5 +580,50 @@ mod tests {
             fx.update(0.02);
         }
         assert!(fx.tracers.is_empty());
+    }
+
+    #[test]
+    fn a_slide_drags_dust_along_and_a_shattered_shield_throws_shards() {
+        let mut fx = Fx::new();
+        let mut a = actors();
+        for x in a.iter_mut() {
+            x.mode = MoveMode::Ground;
+            x.on_ground = true;
+            x.pos = Vec3::new(500.0, 0.0, 500.0);
+        }
+        // the bot far from the player slides: dust at its feet, frame after frame (and none of the player's motes there)
+        a[1].pos = Vec3::new(0.0, 0.0, 0.0);
+        a[1].slide_t = 0.6;
+        a[1].vel = Vec3::new(9.0, 0.0, 0.0);
+        let near_bot = |fx: &Fx| {
+            let (mut al, mut ad) = (vec![], vec![]);
+            fx.emit(&mut al, &mut ad);
+            al.iter().filter(|p| Vec3::new(p.a[0], p.a[1], p.a[2]).length() < 4.0).count()
+        };
+        for _ in 0..30 {
+            fx.ambient(&a, 1.0 / 60.0);
+            fx.update(1.0 / 60.0);
+        }
+        let dust = near_bot(&fx);
+        assert!(dust >= 8, "a trail of dust: {dust}");
+        // standing up again, the trail stops and what is in the air settles
+        a[1].slide_t = 0.0;
+        for _ in 0..120 {
+            fx.ambient(&a, 1.0 / 60.0);
+            fx.update(1.0 / 60.0);
+        }
+        assert_eq!(near_bot(&fx), 0);
+        // a shield going is a burst of light
+        let before = fx.count();
+        fx.on_event(&Event::ShieldBreak { actor: 1, attacker: Some(0), pos: Vec3::new(0.0, 1.0, 0.0) }, &a, 0.0);
+        assert!(fx.count() > before + 25);
+        // every hitscan gun flicks a case out, a rocket launcher has none to flick
+        let cases = |fx: &mut Fx, weapon| {
+            let n = fx.count();
+            fx.on_event(&Event::Shot { actor: 1, pos: Vec3::ONE, weapon, end: Vec3::ZERO, hit_actor: false }, &a, 0.0);
+            fx.count() - n
+        };
+        // (a shotgun and a rocket launcher have the same big muzzle flash, so the case is the whole difference)
+        assert_eq!(cases(&mut fx, WeaponKind::Shotgun), cases(&mut fx, WeaponKind::RocketLauncher) + 1);
     }
 }

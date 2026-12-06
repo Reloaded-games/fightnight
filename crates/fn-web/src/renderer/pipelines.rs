@@ -49,6 +49,10 @@ pub struct Pipelines {
     pub bloom_up: RenderPipeline,
     pub composite: RenderPipeline,
     pub composite_capture: RenderPipeline,
+    /// Occlusion and sun shafts from the depth buffer, and the layout of what it reads (which depends on the scene's
+    /// sample count, like the pipelines themselves).
+    pub ao: RenderPipeline,
+    pub ao_layout: BindGroupLayout,
 }
 
 pub fn make_layouts(device: &Device) -> Layouts {
@@ -100,6 +104,7 @@ pub fn make_layouts(device: &Device) -> Layouts {
             tex(1, ShaderStages::FRAGMENT, true),
             tex(2, ShaderStages::FRAGMENT, true),
             BindGroupLayoutEntry { binding: 3, visibility: ShaderStages::FRAGMENT, ty: BindingType::Sampler(SamplerBindingType::Filtering), count: None },
+            tex(4, ShaderStages::FRAGMENT, true),
         ],
     });
     Layouts { scene, shadow, post }
@@ -190,5 +195,27 @@ pub fn make_pipelines(device: &Device, l: &Layouts, samples: u32, surface_format
     let composite = build(device, Cfg { label: "composite", module: &m_post, vs: "vs_main", fs: Some("fs_composite"), layout: &post_pl, buffers: &[], color: post_target(surface_format), depth: None, depth_format: DEPTH_FORMAT, cull: None, samples: 1 });
     let composite_capture = build(device, Cfg { label: "composite-capture", module: &m_post, vs: "vs_main", fs: Some("fs_composite"), layout: &post_pl, buffers: &[], color: post_target(TextureFormat::Rgba8Unorm), depth: None, depth_format: DEPTH_FORMAT, cull: None, samples: 1 });
 
-    Pipelines { terrain, mesh, mesh_double, mesh_ghost, sky, water, particles, particles_add, storm, shadow_terrain, shadow_mesh, bloom_first, bloom_down, bloom_up, composite, composite_capture }
+    // occlusion: reads the scene's depth buffer, which is multisampled when the scene is
+    let ao_layout = device.create_bind_group_layout(&BindGroupLayoutDescriptor {
+        label: Some("ao-bgl"),
+        entries: &[
+            BindGroupLayoutEntry {
+                binding: 0,
+                visibility: ShaderStages::FRAGMENT,
+                ty: BindingType::Buffer { ty: BufferBindingType::Uniform, has_dynamic_offset: false, min_binding_size: None },
+                count: None,
+            },
+            BindGroupLayoutEntry {
+                binding: 1,
+                visibility: ShaderStages::FRAGMENT,
+                ty: BindingType::Texture { sample_type: TextureSampleType::Depth, view_dimension: TextureViewDimension::D2, multisampled: samples > 1 },
+                count: None,
+            },
+        ],
+    });
+    let m_ao = module("ao", sh::ao(samples > 1));
+    let ao_pl = device.create_pipeline_layout(&PipelineLayoutDescriptor { label: Some("ao-pl"), bind_group_layouts: &[Some(&ao_layout)], immediate_size: 0 });
+    let ao = build(device, Cfg { label: "ao", module: &m_ao, vs: "vs_main", fs: Some("fs_main"), layout: &ao_pl, buffers: &[], color: post_target(AO_FORMAT), depth: None, depth_format: DEPTH_FORMAT, cull: None, samples: 1 });
+
+    Pipelines { terrain, mesh, mesh_double, mesh_ghost, sky, water, particles, particles_add, storm, shadow_terrain, shadow_mesh, bloom_first, bloom_down, bloom_up, composite, composite_capture, ao, ao_layout }
 }

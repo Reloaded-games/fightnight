@@ -51,6 +51,10 @@ pub enum Event {
     Footstep { actor: usize, pos: Vec3, surface: Surface },
     Jump { actor: usize, pos: Vec3 },
     Land { actor: usize, pos: Vec3, speed: f32, surface: Surface },
+    /// `actor` dropped into a slide.
+    Slide { actor: usize, pos: Vec3, surface: Surface },
+    /// `actor` grabbed a ledge and is pulling up onto it (`pos` is the top of the ledge).
+    Mantle { actor: usize, pos: Vec3 },
     Shot { actor: usize, pos: Vec3, weapon: WeaponKind, end: Vec3, hit_actor: bool },
     Impact { pos: Vec3, normal: Vec3, kind: ImpactKind },
     /// A bullet trail to draw from the muzzle to where the shot ended.
@@ -60,6 +64,8 @@ pub enum Event {
     HitConfirm { actor: usize, head: bool, shield: bool, kill: bool },
     /// `actor` was hit; `from` is the attacker position (damage indicator).
     Hurt { actor: usize, amount: f32, from: Option<Vec3> },
+    /// The last of `actor`'s shield just went: it shatters.
+    ShieldBreak { actor: usize, attacker: Option<usize>, pos: Vec3 },
     /// A message for the HUD: for one player, or for everyone when `actor` is `None`.
     Toast { actor: Option<usize>, text: String, secs: f32, style: u8 },
     Eliminated { victim: usize, killer: Option<usize>, weapon: Option<&'static str>, storm: bool },
@@ -73,6 +79,8 @@ pub enum Event {
     TreeFelled { pos: Vec3, chunk: usize, slot: usize },
     Built { actor: usize, pos: Vec3, piece: PieceKind, mat: Mat },
     PieceDestroyed { pos: Vec3, mat: Mat },
+    /// Part of a structure lost its footing and is coming down: `count` pieces, around `pos`.
+    Collapse { pos: Vec3, count: u32 },
     Explosion { pos: Vec3, radius: f32 },
     /// An impulse grenade went off: a shockwave that throws people, without hurting them.
     Impulse { pos: Vec3 },

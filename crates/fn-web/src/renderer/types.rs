@@ -19,17 +19,19 @@ pub struct Quality {
     pub bloom: bool,
     /// Draw distance multiplier for props and grass.
     pub detail: f32,
+    /// Ambient occlusion and sun shafts from the depth buffer.
+    pub ao: bool,
 }
 
 impl Quality {
     pub fn low() -> Self {
-        Self { msaa: 1, shadow_size: 1024, shadows: true, render_scale: 0.75, bloom: false, detail: 0.6 }
+        Self { msaa: 1, shadow_size: 1024, shadows: true, render_scale: 0.75, bloom: false, detail: 0.6, ao: false }
     }
     pub fn medium() -> Self {
-        Self { msaa: 4, shadow_size: 1024, shadows: true, render_scale: 1.0, bloom: true, detail: 0.85 }
+        Self { msaa: 4, shadow_size: 1024, shadows: true, render_scale: 1.0, bloom: true, detail: 0.85, ao: true }
     }
     pub fn high() -> Self {
-        Self { msaa: 4, shadow_size: 2048, shadows: true, render_scale: 1.0, bloom: true, detail: 1.0 }
+        Self { msaa: 4, shadow_size: 2048, shadows: true, render_scale: 1.0, bloom: true, detail: 1.0, ao: true }
     }
     pub fn from_name(n: &str) -> Self {
         match n {
@@ -54,6 +56,8 @@ pub struct FrameInput<'a> {
     pub in_storm: f32,
     pub damage: f32,
     pub vignette: f32,
+    /// 0..1: how hard the edges of the picture streak (sprinting, sliding, diving).
+    pub rush: f32,
     pub wind: f32,
     pub batches: &'a [Batch],
     pub instances: &'a [Instance],
@@ -101,7 +105,21 @@ pub struct PostU {
     pub b: [f32; 4],
     pub c: [f32; 4],
     pub d: [f32; 4],
+    pub e: [f32; 4],
 }
+
+/// Uniforms of the occlusion pass (see `ao.wgsl`).
+#[repr(C)]
+#[derive(Clone, Copy, Pod, Zeroable, Default)]
+pub struct AoU {
+    pub a: [f32; 4],
+    pub b: [f32; 4],
+    pub c: [f32; 4],
+    pub d: [f32; 4],
+}
+
+/// The occlusion pass writes two 8-bit channels: occlusion and sun shafts.
+pub const AO_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rg8Unorm;
 
 #[derive(Clone, Copy, Debug)]
 pub struct MeshRange {

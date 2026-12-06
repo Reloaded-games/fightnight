@@ -206,6 +206,11 @@ pub fn pose(a: &Actor) -> Pose {
     let beat = an.emote_clock * 6.8;
     let sway = beat.sin();
     let (emote_leg, emote_hip) = emote_legs(beat);
+    // a slide (0..1 blend), a climb onto a ledge (0..1 progress) and the jolt of a hit just taken
+    let slide = if grounded { an.slide.clamp(0.0, 1.0) } else { 0.0 };
+    let mantle = if grounded { an.mantle.clamp(0.0, 1.0) } else { 0.0 };
+    let climbing = mantle > 0.0;
+    let flinch = if dead { 0.0 } else { an.flinch.clamp(0.0, 1.0) };
 
     // ---- root: feet position and body heading -----------------------------------------------
     let mut root = tr(a.pos) * ry(a.body_yaw);
@@ -224,6 +229,24 @@ pub fn pose(a: &Actor) -> Pose {
     let mut lean = 0.05 + 0.16 * ra + 0.13 * an.sprint + 0.3 * crouch;
     let mut roll = -an.lean_side * 0.1 + em * 0.14 * sway + if grounded { motion[4] * ra } else { 0.0 };
     let mut pelvis_pos = Vec3::new(if grounded { motion[5] * ra } else { 0.0 }, pelvis_y, 0.0);
+    if slide > 0.0 {
+        // down on one hip, leaning back, the weight behind the leading leg
+        pelvis_y = lerp(pelvis_y, 0.33, slide);
+        lean = lerp(lean, -0.42, slide);
+        roll += 0.13 * slide;
+        pelvis_pos = Vec3::new(pelvis_pos.x * (1.0 - slide), pelvis_y, 0.14 * slide);
+    }
+    if climbing {
+        // hanging close to the face of the ledge, then folding over its edge
+        let over = smoothstep(0.4, 0.9, mantle);
+        lean = lerp(0.1, 0.62, over) * (1.0 - smoothstep(0.9, 1.0, mantle) * 0.6);
+        roll = 0.0;
+        pelvis_y = HIP_Y - 0.12 * over;
+        pelvis_pos = Vec3::new(0.0, pelvis_y, 0.0);
+    }
+    // a hit knocks the shoulders back and to one side
+    lean -= 0.14 * flinch;
+    roll += 0.07 * flinch * if a.id % 2 == 0 { 1.0 } else { -1.0 };
     if freefall {
         let dive = ((-a.pitch - 0.1) / 1.1).clamp(0.0, 1.0);
         lean = 1.22 + 0.28 * dive;
@@ -272,6 +295,29 @@ pub fn pose(a: &Actor) -> Pose {
             thigh = lerp(thigh, emote_leg[i].0, em);
             knee = lerp(knee, emote_leg[i].1, em);
         }
+        if grounded && air > 0.0 && !climbing {
+            // off the ground: the knees come up, the leading one more
+            let tuck = if i == 0 { 0.55 } else { 0.2 };
+            thigh = lerp(thigh, tuck, air * 0.85);
+            knee = lerp(knee, 0.35 + tuck * 1.3, air * 0.85);
+        }
+        if slide > 0.0 {
+            // the leading leg stretched out along the ground, the other folded under
+            let (st, sk) = if i == 0 { (1.3, 0.14) } else { (1.02, 1.82) };
+            thigh = lerp(thigh, st, slide);
+            knee = lerp(knee, sk, slide);
+        }
+        if climbing {
+            // the legs hang, then one knee comes up over the edge and the other pushes off
+            let kick = smoothstep(0.35, 0.75, mantle) * (1.0 - smoothstep(0.85, 1.0, mantle));
+            if i == 1 {
+                thigh = 0.12 + 1.25 * kick;
+                knee = 0.3 + 1.35 * kick;
+            } else {
+                thigh = 0.05 - 0.25 * kick;
+                knee = 0.25 + 0.2 * kick;
+            }
+        }
         // airborne: tuck the legs, one a bit more than the other
         let tuck = if i == 0 { 0.6 } else { 0.35 };
         if !grounded && !freefall && !gliding && !swimming {
@@ -314,7 +360,7 @@ pub fn pose(a: &Actor) -> Pose {
     }
 
     // ---- what is in hand ---------------------------------------------------------------------------------
-    let item = if dead || a.build_mode || em > 0.05 || matches!(mode, MoveMode::Freefall | MoveMode::Glide | MoveMode::Bus) { None } else { a.inv.selected_item().copied() };
+    let item = if dead || a.build_mode || em > 0.05 || climbing || matches!(mode, MoveMode::Freefall | MoveMode::Glide | MoveMode::Bus) { None } else { a.inv.selected_item().copied() };
     let shoulder_c = Vec3::new(0.0, SHOULDER_Y, 0.0);
     let sh_pos = |i: usize| shoulder_c + Vec3::new(if i == 0 { -SHOULDER_X } else { SHOULDER_X }, 0.0, 0.0);
     let aim_yaw_rel = d - twist - hip_twist * 0.3;
@@ -450,7 +496,7 @@ pub fn pose(a: &Actor) -> Pose {
     }
 
     // building: both hands held out in front
-    if a.build_mode && grounded {
+    if a.build_mode && grounded && !climbing {
         let pulse = (an.time * 6.0).sin() * 0.01;
         right_target = Some(tr(shoulder_c).transform_point3(r_yaw.transform_point3(Vec3::new(0.2, -0.2 + pulse, -0.38))));
         left_target = Some(tr(shoulder_c).transform_point3(r_yaw.transform_point3(Vec3::new(-0.2, -0.2 - pulse, -0.38))));
@@ -513,6 +559,19 @@ pub fn pose(a: &Actor) -> Pose {
             up_f = lerp(up_f, 2.25 + 0.6 * pump, em);
             out = lerp(out, 0.3 + 0.12 * (1.0 - pump), em);
             elbow = lerp(elbow, 0.5 + 0.9 * (1.0 - pump), em);
+        }
+        if slide > 0.0 {
+            // a free arm trails behind, the hand skimming the ground
+            up_f = lerp(up_f, -0.95, slide);
+            out = lerp(out, 0.45, slide);
+            elbow = lerp(elbow, 0.25, slide);
+        }
+        if climbing {
+            // hands up on the edge, pulling it down past the chest, then pushing it away at the hips
+            let pull = smoothstep(0.1, 0.9, mantle);
+            up_f = lerp(2.85, 0.25, pull);
+            out = 0.2 + 0.25 * (pull * PI).sin();
+            elbow = 0.2 + 1.25 * (pull * PI).sin();
         }
         if freefall {
             let dive = ((-a.pitch - 0.1) / 1.1).clamp(0.0, 1.0);

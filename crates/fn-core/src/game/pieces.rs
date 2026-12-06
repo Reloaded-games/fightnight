@@ -339,6 +339,109 @@ pub fn plan_piece(pieces: &Pieces, env: &Env, kind: PieceKind, pos: Vec3, yaw: f
     Placement { key, base_y, valid }
 }
 
+// ---------------------------------------------------------------------------------------
+// What holds a structure up
+// ---------------------------------------------------------------------------------------
+
+/// How close to the ground a piece has to come to stand on it.
+const ANCHOR_GAP: f32 = 0.35;
+/// How near two pieces have to be to hold each other up...
+const TOUCH: f32 = 0.12;
+/// ...and along how much of an edge or a face: two pieces that only meet at a corner do not carry each other.
+const JOIN: f32 = 0.75;
+
+/// Do two pieces share enough of an edge or a face for one to hold the other?
+fn joined(a: &Aabb, b: &Aabb) -> bool {
+    let over = |a0: f32, a1: f32, b0: f32, b1: f32| (a1 + TOUCH).min(b1) - (a0 - TOUCH).max(b0);
+    let e = Vec3::new(over(a.min.x, a.max.x, b.min.x, b.max.x), over(a.min.y, a.max.y, b.min.y, b.max.y), over(a.min.z, a.max.z, b.min.z, b.max.z));
+    e.min_element() > 0.0 && e.max_element() >= JOIN
+}
+
+fn bounds(p: &Piece) -> Aabb {
+    shape_of_footed(&p.key, p.base_y, p.footing).aabb()
+}
+
+fn grown(b: &Aabb, by: f32) -> Aabb {
+    Aabb::new(b.min - Vec3::splat(by), b.max + Vec3::splat(by))
+}
+
+/// Does this piece stand on the island itself (the ground under it, or a house, a rock, a tree right against it) rather
+/// than on other pieces?
+pub fn anchored(p: &Piece, env: &Env) -> bool {
+    let bb = bounds(p);
+    for i in 0..=4 {
+        for j in 0..=4 {
+            let (x, z) = (lerp(bb.min.x, bb.max.x, i as f32 / 4.0), lerp(bb.min.z, bb.max.z, j as f32 / 4.0));
+            if bb.min.y <= env.terrain(x, z) + ANCHOR_GAP {
+                return true;
+            }
+        }
+    }
+    let reach = grown(&bb, 0.3);
+    let mut held = false;
+    env.world.statics.query(&reach, |_, c| held |= c.shape.aabb().intersects(&reach));
+    held
+}
+
+/// The pieces left hanging now that whatever filled `gone` is no longer there: every piece that touched it, and all
+/// that those hold up in turn, unless something among them still stands on the island. Structures the missing piece
+/// was not part of are not looked at.
+pub fn orphans(pieces: &Pieces, env: &Env, gone: &Aabb) -> Vec<u32> {
+    let touching = |b: &Aabb, out: &mut Vec<u32>| {
+        let reach = grown(b, TOUCH);
+        pieces.grid.query(&reach, |_, c| {
+            if let Tag::Piece(id) = c.tag {
+                if joined(b, &c.shape.aabb()) {
+                    out.push(id);
+                }
+            }
+        });
+    };
+    let mut seeds = vec![];
+    touching(gone, &mut seeds);
+    // 0 = not looked at, 1 = part of a structure that stands, 2 = part of one that does not
+    let mut state: HashMap<u32, u8> = HashMap::new();
+    let mut fallen = vec![];
+    for seed in seeds {
+        if state.contains_key(&seed) {
+            continue;
+        }
+        let mut group = vec![seed];
+        let mut next = 0;
+        let mut stands = false;
+        state.insert(seed, 2);
+        while next < group.len() && !stands {
+            let id = group[next];
+            next += 1;
+            let Some(p) = pieces.get(id) else { continue };
+            if anchored(p, env) {
+                stands = true;
+                break;
+            }
+            let mut near = vec![];
+            touching(&bounds(p), &mut near);
+            for other in near {
+                match state.get(&other) {
+                    Some(1) => stands = true,
+                    Some(_) => {}
+                    None => {
+                        state.insert(other, 2);
+                        group.push(other);
+                    }
+                }
+            }
+        }
+        if stands {
+            for id in &group {
+                state.insert(*id, 1);
+            }
+        } else {
+            fallen.extend(group.into_iter().filter(|id| pieces.get(*id).is_some()));
+        }
+    }
+    fallen
+}
+
 /// The build level and structure base an actor is currently standing at.
 pub fn standing_level(pieces: &Pieces, env: &Env, pos: Vec3) -> (i32, f32) {
     let (cx, cz) = cell_of(pos);

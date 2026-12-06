@@ -159,7 +159,9 @@ pub fn hud_json(g: &Game, cam: &Camera, show_tags: bool) -> String {
             Action::Swap { t } => (0.0, (t / d.equip_time.max(0.01)).clamp(0.0, 1.0)),
             _ => (0.0, 0.0),
         };
-        let _ = write!(s, ",\"wep\":{{\"k\":{},\"n\":{},\"r\":{},\"mag\":{},\"magMax\":{},\"res\":{},\"reload\":{},\"swap\":{},\"scope\":{},\"auto\":{}}}", kind_index(kind), esc(d.name), rarity.index(), ammo, d.mag, me.inv.ammo[d.ammo.index()], n(rl), n(swap), d.scope, d.auto);
+        // how wide the next shot can go, as a fraction of half the screen's height (the crosshair opens to exactly that)
+        let spread = (super::combat::spread_deg(me, d) * DEG).tan() / cam.tan_half_y().max(1e-3);
+        let _ = write!(s, ",\"wep\":{{\"k\":{},\"n\":{},\"r\":{},\"mag\":{},\"magMax\":{},\"res\":{},\"reload\":{},\"swap\":{},\"scope\":{},\"auto\":{},\"spread\":{},\"pellets\":{},\"kick\":{}}}", kind_index(kind), esc(d.name), rarity.index(), ammo, d.mag, me.inv.ammo[d.ammo.index()], n(rl), n(swap), d.scope, d.auto, n(spread), d.pellets, n(me.anim.recoil));
     } else {
         s.push_str(",\"wep\":null");
     }
@@ -217,6 +219,8 @@ pub fn hud_json(g: &Game, cam: &Camera, show_tags: bool) -> String {
 
     // ---- feedback ------------------------------------------------------------------------------------------------
     let _ = write!(s, ",\"hit\":{{\"t\":{},\"k\":{}}},\"hurt\":{}", n(g.hit_marker), g.hit_marker_kind, n(g.hurt_flash));
+    // a shield that just shattered: the player's own, or one the player cracked; and what the legs are doing
+    let _ = write!(s, ",\"shb\":{},\"shc\":{},\"slide\":{},\"climb\":{}", n(g.shield_break), n(g.shield_crack), me.sliding(), me.mantle.is_some());
     s.push_str(",\"ind\":[");
     if g.hurt_flash > 0.04 {
         if let Some(ang) = g.last_hurt_dir.and_then(|from| bearing(cam, me.pos, from)) {
@@ -442,5 +446,34 @@ mod tests {
     #[test]
     fn names_with_quotes_are_escaped() {
         assert_eq!(esc("a\"b\\c"), "\"a\\\"b\\\\c\"");
+    }
+
+    #[test]
+    fn the_crosshair_gets_the_guns_spread_and_the_hud_hears_about_shields_and_slides() {
+        let mut g = game(2, true);
+        g.actors[PLAYER].inv.add_weapon(WeaponKind::AssaultRifle, Rarity::Rare, 30);
+        g.select_slot(PLAYER, 1);
+        for _ in 0..30 {
+            g.update(1.0 / 60.0, &PlayerInput::default());
+        }
+        let field = |j: &str, key: &str| -> f32 {
+            let at = j.find(&format!("\"{key}\":")).unwrap_or_else(|| panic!("no {key} in {j}")) + key.len() + 3;
+            j[at..].split([',', '}']).next().unwrap().parse().unwrap()
+        };
+        let c = cam(&g);
+        let calm = field(&hud_json(&g, &c, false), "spread");
+        // the cone, as a fraction of half the screen's height
+        let want = (WeaponKind::AssaultRifle.def().spread_hip * DEG).tan() / c.tan_half_y();
+        assert!((calm - want).abs() < 0.002, "{calm} vs {want}");
+        g.actors[PLAYER].bloom = 2.0;
+        let burst = field(&hud_json(&g, &c, false), "spread");
+        assert!(burst > calm * 2.5, "{burst} vs {calm}");
+        let j = hud_json(&g, &c, false);
+        assert!(j.contains("\"pellets\":1") && j.contains("\"shb\":0") && j.contains("\"shc\":0") && j.contains("\"slide\":false") && j.contains("\"climb\":false"), "{j}");
+        g.shield_break = 0.8;
+        g.shield_crack = 0.5;
+        g.actors[PLAYER].slide_t = 0.4;
+        let j = hud_json(&g, &c, false);
+        assert!(field(&j, "shb") > 0.7 && field(&j, "shc") > 0.4 && j.contains("\"slide\":true"), "{j}");
     }
 }

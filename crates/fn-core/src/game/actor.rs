@@ -122,6 +122,16 @@ pub enum Action {
     Swap { t: f32 },
 }
 
+/// Pulling up onto a ledge: the body follows a fixed path from where the hands caught on to standing on top.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Mantle {
+    pub from: Vec3,
+    pub to: Vec3,
+    /// Seconds into the climb, and how long it takes.
+    pub t: f32,
+    pub dur: f32,
+}
+
 #[derive(Clone, Copy, Debug, Default)]
 pub struct AnimState {
     /// Walk cycle phase in radians.
@@ -146,6 +156,12 @@ pub struct AnimState {
     pub emote: f32,
     /// Seconds into the current dance (keeps running while the blend fades out).
     pub emote_clock: f32,
+    /// 0..1 blend into the slide.
+    pub slide: f32,
+    /// How far along a climb onto a ledge is, 0..1 (0 = not climbing).
+    pub mantle: f32,
+    /// A hit just taken: the body flinches away from it (1 at the hit, fading).
+    pub flinch: f32,
 }
 
 /// Building materials a player can carry of each kind.
@@ -421,6 +437,12 @@ pub struct Actor {
     pub launched: bool,
     /// Seconds a Boogie Bomb still keeps the actor dancing (no moving, shooting or building).
     pub boogie: f32,
+    /// Seconds of slide left (0 = not sliding): crouching at a sprint drops the actor onto the ground, fast and low.
+    pub slide_t: f32,
+    /// Seconds until the next slide may start.
+    pub slide_cd: f32,
+    /// Climbing onto a ledge (see [`Mantle`]); nothing else moves the actor meanwhile.
+    pub mantle: Option<Mantle>,
 }
 
 impl Actor {
@@ -483,7 +505,14 @@ impl Actor {
             regen: 0.0,
             launched: false,
             boogie: 0.0,
+            slide_t: 0.0,
+            slide_cd: 0.0,
+            mantle: None,
         }
+    }
+
+    pub fn sliding(&self) -> bool {
+        self.slide_t > 0.0
     }
 
     pub fn height(&self) -> f32 {

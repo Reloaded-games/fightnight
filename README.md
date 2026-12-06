@@ -17,6 +17,15 @@ and hay bale) are embedded in the game. Rebuild instructions and researched free
   onto the island.
 * **Third-person shoulder camera**, smooth movement, sprint / crouch / jump / swim, **aim down sights**,
   weapon bloom and recoil, **reloading**, headshots and damage falloff.
+* **Slide and mantle**: crouch at a sprint and you drop into a **slide**, low and faster than the sprint it came
+  from, steered a little with the hips, kept going by a downhill and ended by a jump that keeps its speed. A ledge
+  the hands can reach (2.3 m; with a jump that is one storey of a building, a player-built wall included) is
+  **climbed** instead of bumped into: press jump at it, or just jump towards it.
+* **A crosshair that tells the truth**: it opens to the cone the next shot will actually fall in (bloom, running,
+  jumping, sliding) and closes again when the gun is held still or aimed; a shotgun gets the ring its pellets land
+  in. A shield that shatters bursts in blue shards with a crack of glass (yours flashes the screen, one you broke
+  bursts out of the crosshair), bullets that miss you zip past your ear, guns flick out their spent cases, and the
+  HUD warns of a magazine running low.
 * **39 enemy bots** (adjustable) that land, loot, heal, build cover, fight and run from the storm.
 * **Three modes**, selectable for solo play and by the multiplayer host: Battle Royale, **Zero Build**
   (no player or bot construction and no building materials), and **LEGO** (original brick toy characters,
@@ -45,7 +54,11 @@ and hay bale) are embedded in the game. Rebuild instructions and researched free
   two epic or legendary weapons with ammo, a Chug Jug or shield potions and a medkit. Bots go for it too, so
   expect company.
 * **Building**: walls, floors, ramps and roofs on a Fortnite-style grid in wood, stone and metal — ramp-rush
-  up cliffs, box yourself in, and watch bullets and rockets chew through your pieces.
+  up cliffs, box yourself in, and watch bullets and rockets chew through your pieces. **Look up** with a wall or a
+  floor selected and it goes on the storey above (a second wall on top of the first, a ceiling over your head),
+  look down from upstairs and it goes on the one below; the preview shows where. Structures need something to
+  **stand on**: knock out the piece that carries a tower and everything it alone was holding up comes down after
+  it, piece by piece, in a cloud of dust (with whoever was standing on it), unless somebody props it up in time.
 * **Harvesting**: hit trees (wood), grey rocks (stone) and the blue-grey ore rocks (metal) with the pickaxe (trees really fall over).
 * **Leaderboard and stats**: every match is scored (25 points per elimination, 1 per 10 damage dealt, up to 50 for
   how much of the field you outlast and 50 more for a Victory Royale) and the end screen shows your points and the
@@ -118,8 +131,8 @@ ships a CI workflow (tests, clippy, wasm build) and a manual **Deploy to GitHub 
 | --- | --- |
 | `W A S D` / mouse | Move / look |
 | `Shift` (auto-sprint on by default) | Sprint |
-| `Space` | Jump · leave the bus · open the glider |
-| `Ctrl` or `F` | Crouch (browsers reserve Ctrl+W and Ctrl+1–6, so `F` is safer; fullscreen captures them too) |
+| `Space` | Jump · climb onto a ledge within reach · leave the bus · open the glider |
+| `Ctrl` or `F` | Crouch · slide when pressed at a sprint (browsers reserve Ctrl+W and Ctrl+1–6, so `F` is safer; fullscreen captures them too) |
 | Left mouse | Fire · swing the pickaxe · place the selected piece · throw a grenade / set down a Launch Pad |
 | Right mouse | Aim down sights |
 | `R` | Reload |
@@ -129,6 +142,7 @@ ships a CI workflow (tests, clippy, wasm build) and a manual **Deploy to GitHub 
 | `G` | Drop the selected item |
 | `Q` | Toggle build mode |
 | `Z` `X` `C` `V` | Wall · Floor · Ramp · Roof |
+| Look up / down (building) | Put the piece on the storey above / below |
 | `T` | Cycle building material (wood / stone / metal) |
 | `B` | Dance emote (any other action ends it; the winner dances automatically) |
 | `Tab` | Inventory |
@@ -137,7 +151,9 @@ ships a CI workflow (tests, clippy, wasm build) and a manual **Deploy to GitHub 
 | `F3` | Performance overlay |
 
 Tips: hold forward and click with a ramp selected to ramp-rush up a cliff; walls block bullets, so build
-cover before you heal; the next safe circle is the dashed white ring on the map.
+cover before you heal; the next safe circle is the dashed white ring on the map. Crouch while sprinting to slide
+(downhill it goes on and on), jump at a wall one storey high to pull yourself over it, look up while building to
+stack a second storey, and shoot out the bottom of an enemy's tower to bring the rest of it down.
 
 ## Multiplayer
 
@@ -216,8 +232,13 @@ assets/cartoon/ editable Blender source, rigged GLBs, baked mesh buffers and ani
 
 Rendering notes: reverse-Z infinite projection into an HDR (RGBA16F) MSAA target, 3-cascade shadow maps,
 instanced meshes batched per model (a few hundred draw calls), CPU-culled props and grass, procedural
-terrain/sky/water/storm shaders, bloom + FXAA + ACES composite. Quality presets (Low / Medium / High) trade
-resolution scale, MSAA, shadow resolution, bloom and draw distance.
+terrain/sky/water/storm shaders, bloom + FXAA + ACES composite. On Medium and High a half-resolution pass reads the
+scene's depth buffer back for **ambient occlusion** (contact shadows where things meet the ground, under eaves, in
+the corners of rooms) and **sun shafts** (light streaming past whatever stands in front of the sun); ten taps per
+pixel turned by an ordered 4x4 pattern, which the composite's 4x4 box average removes exactly. At speed (a sprint,
+a slide, a dive out of the sky) the edges of the picture streak towards the middle. Quality presets
+(Low / Medium / High) trade resolution scale, MSAA, shadow resolution, bloom, occlusion and draw distance; the debug
+command `view 1` (or `2`) shows the occlusion (or the shafts) on its own.
 
 The simulation runs at a fixed ≤1/60 s step shared by the player and bots (bots only produce an `Intent`,
 exactly like the keyboard does), so the same rules apply to everyone.
@@ -225,7 +246,7 @@ exactly like the keyboard does), so the same rules apply to everyone.
 ## Tests
 
 ```bash
-cargo test --release                       # ~330 unit/integration tests (simulation, bots, models, input, shaders, ...)
+cargo test --release                       # ~390 unit/integration tests (simulation, bots, models, input, shaders, ...)
 cargo test --release -- --ignored monkey   # long randomised "monkey" soak test over many seeds
 cargo run --release -p fn-core --example soak -- 39 700 1 bus   # a bots-only match with a timeline
                                            # (MAP=chapter1 or MAP=chapter2 in front plays it on a recreated map)
@@ -268,7 +289,8 @@ hardware gets the same movement, reload and harvesting durations as software ren
 ## Notes and limitations
 
 * Multiplayer is peer-to-peer, found through public MQTT brokers: no skill matchmaking, no relay server, no late joining
-  (see [Multiplayer](#multiplayer)). There is no structure editing.
+  (see [Multiplayer](#multiplayer)). There is no structure editing. The bots neither slide nor climb ledges
+  (their paths are planned without either), and they build on the level they stand on.
 * Desktop only (keyboard and mouse). Quality presets exist because GPUs vary: if the frame rate stays under
   roughly 30 fps for a few seconds the game steps the preset down by itself (never up; switch it off in
   Settings).

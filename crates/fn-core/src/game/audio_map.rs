@@ -81,6 +81,8 @@ pub struct Mixer {
     pending: Vec<SoundMarker>,
     /// The actor the markers were heard through (spectating someone else starts afresh).
     marker_listener: usize,
+    /// When a bullet last zipped past the listener (a burst is one zip, not eight).
+    last_whiz: f32,
 }
 
 impl Default for Mixer {
@@ -127,7 +129,7 @@ fn shot_sfx(w: WeaponKind) -> Sfx {
 
 impl Mixer {
     pub fn new() -> Mixer {
-        Mixer { rng: Rng::new(0xA0D10), started: false, markers: vec![], pending: vec![], marker_listener: usize::MAX }
+        Mixer { rng: Rng::new(0xA0D10), started: false, markers: vec![], pending: vec![], marker_listener: usize::MAX, last_whiz: -1.0 }
     }
 
     /// The footsteps and shots heard lately, for the HUD's direction markers.
@@ -271,6 +273,48 @@ impl Mixer {
                     } else if let Some(delay) = self.at(out, listener, cam, Sfx::Land, *pos, 3.0, 40.0, g_) {
                         self.hear(SoundKind::Steps, *actor, *pos, listener, 40.0, now + delay);
                     }
+                }
+                Event::Slide { actor, pos, .. } => {
+                    if *actor == me {
+                        self.two_d(out, Sfx::Slide, 0.6);
+                    } else if let Some(delay) = self.at(out, listener, cam, Sfx::Slide, *pos, 3.0, 40.0, 0.7) {
+                        self.hear(SoundKind::Steps, *actor, *pos, listener, 40.0, now + delay);
+                    }
+                }
+                Event::Mantle { actor, pos } => {
+                    if *actor == me {
+                        self.two_d(out, Sfx::Mantle, 0.6);
+                    } else if let Some(delay) = self.at(out, listener, cam, Sfx::Mantle, *pos, 3.0, 32.0, 0.6) {
+                        self.hear(SoundKind::Steps, *actor, *pos, listener, 32.0, now + delay);
+                    }
+                }
+                Event::ShieldBreak { actor, attacker, pos } => {
+                    // the player's own shield going, or one the player cracked, is heard up close wherever it happened
+                    if *actor == g.local || *attacker == Some(g.local) {
+                        self.two_d(out, Sfx::ShieldBreak, 0.85);
+                    } else {
+                        self.at(out, listener, cam, Sfx::ShieldBreak, *pos, 6.0, 70.0, 0.8);
+                    }
+                }
+                // somebody else's bullet that passes close by without hitting: a zip past the ear
+                Event::Tracer { from, to, .. } => {
+                    let seg = *to - *from;
+                    let len = seg.length();
+                    if len > 8.0 && from.distance(listener) > 6.0 && now - self.last_whiz > 0.07 {
+                        let t = ((listener - *from).dot(seg) / (len * len)).clamp(0.0, 1.0);
+                        let closest = *from + seg * t;
+                        let d = closest.distance(listener);
+                        if (0.35..3.2).contains(&d) && (1.0 - t) * len > 1.5 {
+                            self.last_whiz = now;
+                            let variant = self.variant(Sfx::Whiz);
+                            let right = Vec2::new(cam.right.x, cam.right.z).normalize_or_zero();
+                            let side = Vec2::new(closest.x - listener.x, closest.z - listener.z).normalize_or_zero().dot(right);
+                            out.push(AudioCue { sfx: Sfx::Whiz, variant, pan: (side * 0.85).clamp(-0.9, 0.9), gain: 0.75 * (1.0 - d / 4.5), pitch: self.rng.range(0.9, 1.12), lowpass: 20000.0, delay: 0.0 });
+                        }
+                    }
+                }
+                Event::Collapse { pos, count } => {
+                    self.at(out, listener, cam, Sfx::Collapse, *pos, 12.0, 220.0, (0.55 + 0.08 * *count as f32).min(1.0));
                 }
                 Event::Reload { actor, pos, kind } => {
                     let sfx = if *kind == WeaponKind::Shotgun { Sfx::ReloadShell } else { Sfx::ReloadMag };
@@ -630,5 +674,77 @@ mod tests {
         g.actors[PLAYER].pos = chest.pos + Vec3::new(1.5, 0.0, 0.0);
         let l = m.process(&g, &cam, &mut out);
         assert!(l.hum > 0.3, "chest hum {}", l.hum);
+    }
+
+    #[test]
+    fn slides_climbs_shattered_shields_and_collapses_have_their_own_sounds() {
+        let mut g = game(2, true);
+        g.update(1.0 / 60.0, &PlayerInput::default());
+        let cam = cam_at(g.actors[PLAYER].eye_pos());
+        let mut m = Mixer::new();
+        let mut out = vec![];
+        m.process(&g, &cam, &mut out);
+        out.clear();
+        let me = g.actors[PLAYER].pos;
+        let near = me + Vec3::new(6.0, 0.0, 0.0);
+        g.events.clear();
+        g.events.push(Event::Slide { actor: PLAYER, pos: me, surface: Surface::Grass });
+        g.events.push(Event::Mantle { actor: 1, pos: near });
+        g.events.push(Event::ShieldBreak { actor: 1, attacker: Some(PLAYER), pos: near + Vec3::new(0.0, 0.0, 200.0) });
+        g.events.push(Event::Collapse { pos: near, count: 5 });
+        m.process(&g, &cam, &mut out);
+        assert!(out.iter().any(|c| c.sfx == Sfx::Slide && c.pan == 0.0), "the player's own slide, up close");
+        assert!(out.iter().any(|c| c.sfx == Sfx::Mantle && c.pan > 0.3), "somebody climbing on the right");
+        assert!(out.iter().any(|c| c.sfx == Sfx::ShieldBreak && c.delay == 0.0), "a shield the player cracked is heard wherever it was");
+        assert!(out.iter().any(|c| c.sfx == Sfx::Collapse));
+        // somebody else sliding nearby is somebody moving: the HUD points at them
+        g.events.clear();
+        g.events.push(Event::Slide { actor: 1, pos: near, surface: Surface::Stone });
+        tick(&mut g, &mut m, 0.2);
+        tick(&mut g, &mut m, 0.2);
+        assert!(marked(&m).contains(&(SoundKind::Steps, 1)));
+    }
+
+    #[test]
+    fn a_bullet_that_passes_close_zips_past_and_one_that_hits_or_is_far_does_not() {
+        let mut g = game(2, true);
+        g.update(1.0 / 60.0, &PlayerInput::default());
+        let ear = g.actors[PLAYER].eye_pos();
+        let cam = cam_at(ear);
+        let mut m = Mixer::new();
+        let mut out = vec![];
+        m.process(&g, &cam, &mut out);
+        let whiz = |g: &mut Game, m: &mut Mixer, from: Vec3, to: Vec3| -> Vec<AudioCue> {
+            g.time += 0.5;
+            g.events.clear();
+            g.events.push(Event::Tracer { from, to, weapon: WeaponKind::AssaultRifle });
+            let mut out = vec![];
+            m.process(g, &cam, &mut out);
+            out.into_iter().filter(|c| c.sfx == Sfx::Whiz).collect()
+        };
+        let far_ahead = ear + Vec3::new(0.0, 0.0, -80.0);
+        let behind = ear + Vec3::new(0.0, 0.0, 40.0);
+        // from far ahead, past the right ear, on into the distance
+        let right = Vec3::new(1.2, 0.0, 0.0);
+        let cues = whiz(&mut g, &mut m, far_ahead + right, behind + right);
+        assert_eq!(cues.len(), 1);
+        assert!(cues[0].pan > 0.3, "on the side it passed: {}", cues[0].pan);
+        // one that stops in the player (a hit) is not a near miss
+        assert!(whiz(&mut g, &mut m, far_ahead, ear).is_empty());
+        // one that passes ten metres off is not heard
+        let wide = Vec3::new(10.0, 0.0, 0.0);
+        assert!(whiz(&mut g, &mut m, far_ahead + wide, behind + wide).is_empty());
+        // the player's own shots start at their own muzzle: no zip
+        assert!(whiz(&mut g, &mut m, ear + Vec3::new(0.3, -0.2, -0.8), far_ahead).is_empty());
+        // a shotgun's eight pellets in one frame are one zip
+        g.time += 0.5;
+        g.events.clear();
+        for k in 0..8 {
+            let off = right + Vec3::new(0.0, 0.05 * k as f32, 0.0);
+            g.events.push(Event::Tracer { from: far_ahead + off, to: behind + off, weapon: WeaponKind::Shotgun });
+        }
+        let mut out = vec![];
+        m.process(&g, &cam, &mut out);
+        assert_eq!(out.iter().filter(|c| c.sfx == Sfx::Whiz).count(), 1);
     }
 }

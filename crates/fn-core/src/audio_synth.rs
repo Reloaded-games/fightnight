@@ -48,7 +48,7 @@
 //! * **Variants.**  `variant` re-seeds the noise and nudges pitch (+-8 %) and brightness
 //!   (+-12 %) through small deterministic tables, so repeated footsteps/shots do not sound
 //!   machine-gunned.  Variant 0 is the nominal sound; any `u32` is accepted.
-//! * **Cost.**  Rendering every sound and variant at 48 kHz (97 buffers, ~53 s of audio) takes
+//! * **Cost.**  Rendering every sound and variant at 48 kHz (106 buffers, ~58 s of audio) takes
 //!   about 0.3 s natively in release and ~0.5 s in WebAssembly, which is fine for a start-up
 //!   job.  The output only depends on `(sfx, sample_rate, variant)`.
 
@@ -130,6 +130,12 @@ pub enum Sfx {
     Defeat,
     Elimination,
     DropIn,
+    // --- movement and combat extras ----------------------------------------
+    Slide,
+    Mantle,
+    ShieldBreak,
+    Whiz,
+    Collapse,
 }
 
 impl Sfx {
@@ -189,6 +195,11 @@ impl Sfx {
         Sfx::Defeat,
         Sfx::Elimination,
         Sfx::DropIn,
+        Sfx::Slide,
+        Sfx::Mantle,
+        Sfx::ShieldBreak,
+        Sfx::Whiz,
+        Sfx::Collapse,
     ];
 
     /// Stable snake_case identifier, e.g. `"shot_ar"`.
@@ -248,6 +259,11 @@ impl Sfx {
             Sfx::Defeat => "defeat",
             Sfx::Elimination => "elimination",
             Sfx::DropIn => "drop_in",
+            Sfx::Slide => "slide",
+            Sfx::Mantle => "mantle",
+            Sfx::ShieldBreak => "shield_break",
+            Sfx::Whiz => "whiz",
+            Sfx::Collapse => "collapse",
         }
     }
 
@@ -262,6 +278,7 @@ impl Sfx {
         match self {
             Sfx::StepGrass | Sfx::StepSand | Sfx::StepStone | Sfx::StepWood | Sfx::StepMetal | Sfx::StepWater => 4,
             Sfx::ShotAr | Sfx::ShotSmg | Sfx::HarvestHit => 4,
+            Sfx::Slide | Sfx::Whiz => 3,
             Sfx::ShotPistol
             | Sfx::ShotShotgun
             | Sfx::Land
@@ -350,6 +367,12 @@ pub fn synth(sfx: Sfx, sample_rate: u32, variant: u32) -> Vec<f32> {
         Sfx::Defeat => defeat(&mut c),
         Sfx::Elimination => elimination(&mut c),
         Sfx::DropIn => drop_in(&mut c),
+        // extras
+        Sfx::Slide => slide(&mut c),
+        Sfx::Mantle => mantle(&mut c),
+        Sfx::ShieldBreak => shield_break(&mut c),
+        Sfx::Whiz => whiz(&mut c),
+        Sfx::Collapse => collapse(&mut c),
     };
     master(sfx, c.sr, &mut buf);
     buf
@@ -3187,6 +3210,105 @@ fn drop_in(c: &mut Ctx) -> Vec<f32> {
     out
 }
 
+// ---------------------------------------------------------------------------
+// 4.11 Movement and combat extras
+// ---------------------------------------------------------------------------
+
+/// Slide: a dull drop onto the hip, then boots and cloth scraping along the ground as it slows (~0.7 s).
+fn slide(c: &mut Ctx) -> Vec<f32> {
+    let sr = c.sr;
+    let b = c.b;
+    let dur = 0.7;
+    let mut out = c.silence(dur);
+    // the scrape: band-passed noise gliding down as the slide loses speed, with a gritty flicker
+    let k = friction(c, dur, 1900.0 * b, 700.0 * b, 0.9, 38.0).env_fn(sr, move |t| hump(t, 0.03, dur - 0.05));
+    mix(&mut out, &k, 0, 0.9);
+    let k = rustle(c, dur, 2500.0 * b, 9000.0, 90.0).env_fn(sr, move |t| hump(t, 0.02, dur - 0.1) * 0.8);
+    mix(&mut out, &k, 0, 0.35);
+    // hip and hand hitting the ground
+    thunk(c, &mut out, 0.0, 0.55, 130.0, 70.0, 0.02);
+    let k = c.white(0.08).lp(sr, 900.0 * b).env(sr, 0.001, 0.02);
+    mix(&mut out, &k, 0, 0.6);
+    out
+}
+
+/// Mantle: two hands slap the ledge, cloth drags over its edge, a boot lands on top (~0.5 s).
+fn mantle(c: &mut Ctx) -> Vec<f32> {
+    let sr = c.sr;
+    let b = c.b;
+    let mut out = c.silence(0.5);
+    for (at, g) in [(0.0f32, 0.7f32), (0.05, 0.55)] {
+        let k = c.white(0.03).bp(sr, 1400.0 * b, 0.8).env(sr, 0.0004, 0.008);
+        mix_at(&mut out, sr, &k, at, g);
+        thunk(c, &mut out, at, 0.3 * g, 190.0, 110.0, 0.012);
+    }
+    let k = rustle(c, 0.3, 900.0 * b, 5000.0, 110.0).env_fn(sr, |t| hump(t, 0.08, 0.2));
+    mix_at(&mut out, sr, &k, 0.08, 0.5);
+    let k = whoosh(c, 0.25, 0.8, move |t| b * geo(400.0, 1100.0, t / 0.25), |t| hump(t, 0.1, 0.14));
+    mix_at(&mut out, sr, &k, 0.1, 0.35);
+    // the boot on top
+    thunk(c, &mut out, 0.36, 0.5, 120.0, 65.0, 0.02);
+    let k = c.white(0.06).lp(sr, 1000.0 * b).env(sr, 0.0008, 0.018);
+    mix_at(&mut out, sr, &k, 0.36, 0.5);
+    out
+}
+
+/// Shield break: a pane of energy shattering: a bright crack, glassy shards ringing down and the charge
+/// draining away (~0.6 s).
+fn shield_break(c: &mut Ctx) -> Vec<f32> {
+    let sr = c.sr;
+    let p = c.p;
+    let mut out = c.silence(0.6);
+    let k = c.white(0.05).hp(sr, 2500.0).env(sr, 0.0002, 0.012);
+    mix(&mut out, &k, 0, 0.9);
+    let modes = [(2600.0, 0.09, 0.6), (3900.0, 0.08, 0.5), (5300.0, 0.07, 0.4), (6900.0, 0.05, 0.25)];
+    modal(&mut out, sr, 0.0, &modes, p, 1.0, 0.9);
+    for k in 0..9 {
+        let at = 0.02 + 0.045 * k as f32 + c.rng.range(0.0, 0.02);
+        let f = c.rng.range(2800.0, 7500.0) * p;
+        let i = c.n(at);
+        ring(&mut out, sr, i, f, 0.03, 0.35 * (1.0 - k as f32 / 12.0));
+    }
+    chirp(&mut out, sr, 0.03, 0.4, 1800.0 * p, 420.0 * p, 0.14, 0.4);
+    thunk(c, &mut out, 0.0, 0.35, 260.0, 120.0, 0.02);
+    out
+}
+
+/// A bullet passing close by: a short falling "zip" with a thin crack in front of it (~0.18 s).
+fn whiz(c: &mut Ctx) -> Vec<f32> {
+    let (p, b) = (c.p, c.b);
+    let mut out = c.silence(0.18);
+    let k = whoosh(c, 0.16, 6.0, move |t| p * geo(5200.0, 1300.0, t / 0.14), |t| hump(t, 0.012, 0.13));
+    mix(&mut out, &k, 0, 1.0);
+    let k = whoosh(c, 0.14, 1.2, move |t| b * geo(7000.0, 2200.0, t / 0.12), |t| hump(t, 0.008, 0.1));
+    mix(&mut out, &k, 0, 0.35);
+    let k = tick_noise(c, 0.004, 5000.0, 0.0006);
+    mix(&mut out, &k, 0, 0.4);
+    out
+}
+
+/// A structure coming down: a rolling rumble, timbers knocking into each other and a hail of debris (~1.3 s).
+fn collapse(c: &mut Ctx) -> Vec<f32> {
+    let sr = c.sr;
+    let (p, b) = (c.p, c.b);
+    let dur = 1.3;
+    let mut out = c.silence(dur);
+    let k = c.brown(dur).lp(sr, 220.0).hp(sr, 25.0).norm(1.0).env_fn(sr, |t| hump(t, 0.1, 1.15)).clip(1.3);
+    mix(&mut out, &k, 0, 0.8);
+    let k = rustle(c, dur, 300.0, 2600.0 * b, 45.0).env_fn(sr, |t| hump(t, 0.1, 1.0));
+    mix(&mut out, &k, 0, 0.5);
+    for (at, g) in [(0.0f32, 0.8f32), (0.2, 0.6), (0.46, 0.7), (0.8, 0.4)] {
+        thunk(c, &mut out, at, g, 110.0, 48.0, 0.05);
+        let k = c.white(0.1).lp(sr, 700.0 * b).env(sr, 0.001, 0.03);
+        mix_at(&mut out, sr, &k, at, g * 0.6);
+        let f = c.rng.range(160.0, 380.0);
+        modal(&mut out, sr, at, &[(f, 0.05, 0.5), (f * 2.3, 0.03, 0.3)], p, 1.0, g * 0.7);
+    }
+    debris(c, &mut out, 0.05, 1.2, 60.0, 10.0, 400.0, 3200.0, |t| 0.5 * decay(t, 0.6));
+    crackle(c, &mut out, 0.5, 1.25, 40.0, 6.0, 600.0, 4000.0, (0.002, 0.01), |t| 0.3 * decay(t - 0.5, 0.35));
+    out.clip(1.1)
+}
+
 // ============================================================================
 // 5. Mastering
 // ============================================================================
@@ -3251,6 +3373,12 @@ fn master_spec(sfx: Sfx) -> (f32, f32) {
         Sfx::Defeat => (0.5, 0.25),
         Sfx::Elimination => (0.7, 0.1),
         Sfx::DropIn => (0.55, 0.15),
+        // extras
+        Sfx::Slide => (0.4, 0.08),
+        Sfx::Mantle => (0.4, 0.04),
+        Sfx::ShieldBreak => (0.65, 0.1),
+        Sfx::Whiz => (0.5, 0.03),
+        Sfx::Collapse => (0.8, 0.15),
     }
 }
 
@@ -3365,8 +3493,8 @@ mod tests {
 
     #[test]
     fn enum_tables_are_consistent() {
-        assert_eq!(Sfx::ALL.len(), 54);
-        assert_eq!(Sfx::ALL.len(), Sfx::DropIn as usize + 1, "ALL must list every variant");
+        assert_eq!(Sfx::ALL.len(), 59);
+        assert_eq!(Sfx::ALL.len(), Sfx::Collapse as usize + 1, "ALL must list every variant");
         for (i, s) in Sfx::ALL.iter().enumerate() {
             assert_eq!(*s as usize, i, "ALL out of order at {:?}", s);
         }

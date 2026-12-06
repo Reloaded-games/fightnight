@@ -203,6 +203,7 @@ impl App {
             in_storm: 0.0,
             damage: 0.0,
             vignette: 0.32,
+            rush: 0.0,
             wind: 1.0,
             batches: &[],
             instances: &[],
@@ -282,6 +283,12 @@ impl App {
         let outside = game.storm.active && Vec2::new(me.pos.x, me.pos.z).distance(game.storm.center) > game.storm.radius;
         self.in_storm_t = lerp(self.in_storm_t, if outside { 1.0 } else { 0.0 }, damp(2.5, dt_real.min(0.1)));
         let low = (1.0 - (me.hp / 100.0)).clamp(0.0, 1.0);
+        // the edges of the picture streak at speed: a touch in a sprint, more in a slide, most in a dive from the sky
+        let rush = match me.mode {
+            MoveMode::Freefall => ((me.vel.length() - 28.0) / 30.0).clamp(0.0, 1.0),
+            MoveMode::Ground if me.alive => (0.18 * me.anim.sprint + 0.7 * me.anim.slide).clamp(0.0, 1.0),
+            _ => 0.0,
+        };
         let sp = storm_params(game);
         let f = FrameInput {
             time: game.time,
@@ -293,6 +300,7 @@ impl App {
             in_storm: self.in_storm_t,
             damage: game.hurt_flash * 0.8 + low * low * 0.25,
             vignette: 0.27 + low * 0.2,
+            rush,
             wind: 1.0,
             batches: &self.scene.batches,
             instances: &self.scene.instances,
@@ -896,6 +904,11 @@ impl App {
                         }
                     }
                 }
+                "ok".into()
+            }
+            "view" => {
+                // view <0|1|2>: the game, its ambient occlusion alone, its sun shafts alone
+                self.renderer.debug_view = num(1, 0.0) as u32;
                 "ok".into()
             }
             "map_key" => format!("{}:{}", g.world.map.key(), g.world.seed),

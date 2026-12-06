@@ -11,6 +11,13 @@ pub const PARTICLES: &str = include_str!("../wgsl/particles.wgsl");
 pub const STORM: &str = include_str!("../wgsl/storm.wgsl");
 pub const SHADOW: &str = include_str!("../wgsl/shadow.wgsl");
 pub const POST: &str = include_str!("../wgsl/post.wgsl");
+pub const AO: &str = include_str!("../wgsl/ao.wgsl");
+
+/// The occlusion shader for a scene drawn with (or without) multisampling: the depth buffer it reads is a different
+/// kind of texture in each case.
+pub fn ao(multisampled: bool) -> String {
+    AO.replace("DEPTH_TEXTURE", if multisampled { "texture_depth_multisampled_2d" } else { "texture_depth_2d" })
+}
 
 /// Scene shaders share the prelude (globals, noise, sky, lighting).
 pub fn scene(body: &str) -> String {
@@ -39,5 +46,7 @@ mod tests {
         validate("storm", &scene(STORM));
         validate("shadow", SHADOW);
         validate("post", POST);
+        validate("ao", &ao(false));
+        validate("ao (multisampled)", &ao(true));
     }
 }

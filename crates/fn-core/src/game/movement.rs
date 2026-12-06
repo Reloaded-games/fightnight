@@ -24,6 +24,29 @@ pub const SNAP_DOWN: f32 = 0.75;
 pub const SWIM_SPEED: f32 = 3.4;
 pub const FALL_DAMAGE_MIN: f32 = 7.5;
 
+// ---- sliding: crouch at a sprint and the actor drops onto the ground and keeps going, low and fast ----
+/// The longest a slide lasts on level ground (seconds); downhill it lasts as long as the slope does.
+pub const SLIDE_TIME: f32 = 0.95;
+/// A slide starts this much faster than the sprint it came from...
+pub const SLIDE_BOOST: f32 = 1.2;
+/// ...and is never faster than this, however long the hill (m/s).
+pub const SLIDE_MAX_SPEED: f32 = 13.5;
+/// What the ground takes off a slide every second (m/s2).
+pub const SLIDE_FRICTION: f32 = 4.6;
+/// Below this speed the slide is over (just above a crouched walk).
+pub const SLIDE_END_SPEED: f32 = 3.6;
+/// How fast a slide can be steered (rad/s).
+pub const SLIDE_STEER: f32 = 1.3;
+/// Seconds between the end of one slide and the start of the next.
+pub const SLIDE_COOLDOWN: f32 = 0.45;
+
+// ---- mantling: a ledge within reach of the hands is climbed instead of bumped into ----
+/// The lowest ledge worth climbing, above the feet (anything lower is stepped or jumped onto).
+pub const MANTLE_MIN: f32 = 0.8;
+/// How high above the feet the hands reach. With a jump (which rises a good 1.2 m at any frame rate) that is one
+/// storey of a building, with a hand's width to spare.
+pub const MANTLE_REACH: f32 = 2.3;
+
 #[derive(Default, Clone, Copy)]
 pub struct MoveResult {
     pub fall_damage: f32,
@@ -72,16 +95,110 @@ fn speed_mods(a: &Actor) -> f32 {
     m
 }
 
+/// The top of a ledge in front of the actor that the hands can reach, if there is one to climb: something solid
+/// (terrain is walked or slid on, never climbed) whose top is between [`MANTLE_MIN`] and [`MANTLE_REACH`] above the feet,
+/// with room to stand on it and nothing overhead on the way up. `dir` is the way the actor is heading (a unit vector).
+pub fn find_ledge(a: &Actor, dir: Vec2, env: &Env) -> Option<Vec3> {
+    let feet = a.pos;
+    let mut found: Option<(Vec3, f32)> = None;
+    // feel forward from just past the body: the nearest sample that stands a real step above the one before it is the
+    // edge of a ledge (a ramp rises a little at a time and is walked up, not climbed), and the samples behind it at
+    // the same height carry the landing spot further onto it
+    let mut before = 0.0;
+    for d in [0.5f32, 0.65, 0.8, 0.95, 1.1] {
+        let q = Vec2::new(feet.x, feet.z) + dir * d;
+        let g = env.ground(q.x, q.y, feet.y + MANTLE_REACH, 0.0);
+        let rise = g.y - feet.y;
+        let in_reach = g.tag.is_some() && (MANTLE_MIN..=MANTLE_REACH).contains(&rise);
+        match found {
+            None if in_reach && rise - before > STEP_HEIGHT => found = Some((Vec3::new(q.x, g.y, q.y), d)),
+            None => before = rise,
+            Some((f, d0)) if in_reach && (g.y - f.y).abs() < 0.12 && d - d0 < 0.4 => found = Some((Vec3::new(q.x, g.y, q.y), d0)),
+            Some(_) => break,
+        }
+    }
+    let (top, _) = found?;
+    // room to stand on top, and to rise beside the ledge on the way there
+    let headroom = |x: f32, z: f32, from: f32| env.ceiling(x, z, from).is_none_or(|c| c > top.y + HEIGHT + 0.05);
+    if !headroom(top.x, top.z, top.y + 0.3) || !headroom(feet.x, feet.z, feet.y + a.height() - 0.1) {
+        return None;
+    }
+    if env.push_out(top, RADIUS * 0.7, HEIGHT, 0.1).length() > 0.3 {
+        return None;
+    }
+    // and nothing between the body and the landing spot once it is up there (a taller wall with something low behind it)
+    let reach = Vec2::new(top.x - feet.x, top.z - feet.z).length() + 0.15;
+    let ahead = Vec3::new(dir.x, 0.0, dir.y);
+    for h in [0.3, 1.0, HEIGHT - 0.15] {
+        if env.probe(Vec3::new(feet.x, top.y + h, feet.z), ahead, reach).is_some() {
+            return None;
+        }
+    }
+    Some(top)
+}
+
 pub fn step_ground(a: &mut Actor, it: &Intent, env: &Env, dt: f32, ev: &mut Vec<Event>) -> MoveResult {
     let mut res = MoveResult::default();
+    // ---- climbing onto a ledge: the body follows the climb and nothing else moves it -----------
+    if let Some(mut m) = a.mantle {
+        m.t += dt;
+        let k = (m.t / m.dur.max(0.05)).clamp(0.0, 1.0);
+        // up along the face of the ledge first, then over its edge
+        let up = 1.0 - (1.0 - (k / 0.62).min(1.0)).powi(2);
+        let over = smoothstep(0.38, 1.0, k);
+        a.pos = Vec3::new(lerp(m.from.x, m.to.x, over), lerp(m.from.y, m.to.y, up), lerp(m.from.z, m.to.z, over));
+        a.vel = Vec3::ZERO;
+        a.on_ground = false;
+        a.crouching = false;
+        a.sprinting = false;
+        a.slide_t = 0.0;
+        a.peak_y = a.pos.y;
+        a.jump_buffer = 0.0;
+        a.coyote = 0.0;
+        if k >= 1.0 {
+            // on top: standing, and already moving the way the climb went
+            let flat = Vec2::new(m.to.x - m.from.x, m.to.z - m.from.z).normalize_or_zero() * (RUN_SPEED * 0.55);
+            a.pos = m.to;
+            a.vel = Vec3::new(flat.x, 0.0, flat.y);
+            a.on_ground = true;
+            a.mantle = None;
+        } else {
+            a.mantle = Some(m);
+        }
+        return res;
+    }
     // ---- timers & crouch -----------------------------------------------------
     a.jump_buffer = (a.jump_buffer - dt).max(0.0);
     if it.jump {
         a.jump_buffer = 0.14;
     }
     a.coyote = if a.on_ground { 0.1 } else { (a.coyote - dt).max(0.0) };
+    a.slide_cd = (a.slide_cd - dt).max(0.0);
     let want_crouch = it.crouch;
-    if a.crouching && !want_crouch {
+    // crouching at a sprint: a slide (people only: the bots' brains do not plan for one)
+    let wading = env.water_level(a.pos.x, a.pos.z).is_some_and(|level| level - a.pos.y > 0.3);
+    if a.human && want_crouch && !a.crouching && a.on_ground && a.sprinting && !a.sliding() && a.slide_cd <= 0.0 && !wading && a.speed_xz() > RUN_SPEED * 1.08 {
+        let v = Vec2::new(a.vel.x, a.vel.z);
+        let fast = (v.length() * SLIDE_BOOST).min(SLIDE_MAX_SPEED * 0.8).max(v.length());
+        let v = v.normalize_or_zero() * fast;
+        a.vel.x = v.x;
+        a.vel.z = v.y;
+        a.slide_t = SLIDE_TIME;
+        a.crouching = true;
+        let g = env.ground(a.pos.x, a.pos.z, a.pos.y + 0.2, 0.3);
+        ev.push(Event::Slide { actor: a.id, pos: a.pos, surface: surface_under(env, a.pos, g) });
+    }
+    if a.sliding() {
+        // down for as long as the slide lasts; letting go of crouch gets up early (if there is room to)
+        let clear = env.ceiling(a.pos.x, a.pos.z, a.pos.y + CROUCH_HEIGHT).is_none_or(|c| c > a.pos.y + HEIGHT + 0.05);
+        if !want_crouch && clear {
+            a.slide_t = 0.0;
+            a.slide_cd = SLIDE_COOLDOWN;
+            a.crouching = false;
+        } else {
+            a.crouching = true;
+        }
+    } else if a.crouching && !want_crouch {
         let clear = env.ceiling(a.pos.x, a.pos.z, a.pos.y + CROUCH_HEIGHT).is_none_or(|c| c > a.pos.y + HEIGHT + 0.05);
         if clear {
             a.crouching = false;
@@ -126,7 +243,37 @@ pub fn step_ground(a: &mut Actor, it: &Intent, env: &Env, dt: f32, ev: &mut Vec<
     } else {
         AIR_ACCEL
     };
-    let mut vh = steer(Vec2::new(a.vel.x, a.vel.z), target, accel, dt);
+    let mut vh = if a.sliding() && a.on_ground {
+        // sliding: the ground only takes speed away (and a slope gives some back); the legs cannot push, the
+        // hips can steer a little
+        let v = Vec2::new(a.vel.x, a.vel.z);
+        let sp = v.length();
+        let mut dir = if sp > 0.01 { v / sp } else { Vec2::new(yaw_forward(a.yaw).x, yaw_forward(a.yaw).z) };
+        if moving_input {
+            let want = wish.normalize_or_zero();
+            let turn = (dir.x * want.y - dir.y * want.x).atan2(dir.dot(want)).clamp(-SLIDE_STEER * dt, SLIDE_STEER * dt);
+            let (sn, cs) = turn.sin_cos();
+            dir = Vec2::new(dir.x * cs - dir.y * sn, dir.x * sn + dir.y * cs);
+        }
+        // how steeply the ground falls away along the slide (the gradient points uphill)
+        let on_terrain = env.ground(a.pos.x, a.pos.z, a.pos.y + 0.2, 0.3).tag.is_none();
+        let fall = if on_terrain { (-env.world.hm.gradient_at(a.pos.x, a.pos.z).dot(dir)).clamp(-0.8, 0.8) } else { 0.0 };
+        let sp = (sp + (fall * 11.0 - SLIDE_FRICTION) * dt).clamp(0.0, SLIDE_MAX_SPEED.max(sp));
+        // a slide down a hill goes on for as long as the hill does
+        a.slide_t -= dt * (1.0 - (fall * 3.0).clamp(0.0, 1.0));
+        if sp < SLIDE_END_SPEED || a.slide_t <= 0.0 || depth > 0.3 {
+            a.slide_t = 0.0;
+            a.slide_cd = SLIDE_COOLDOWN;
+        }
+        dir * sp
+    } else {
+        if a.sliding() {
+            // left the ground (a ledge, a jump): the slide is over, its speed is not
+            a.slide_t = 0.0;
+            a.slide_cd = SLIDE_COOLDOWN;
+        }
+        steer(Vec2::new(a.vel.x, a.vel.z), target, accel, dt)
+    };
 
     // steep terrain: slide along contours instead of climbing
     if a.on_ground {
@@ -138,6 +285,26 @@ pub fn step_ground(a: &mut Actor, it: &Intent, env: &Env, dt: f32, ev: &mut Vec<
             if into > 0.0 {
                 vh -= up * into;
             }
+        }
+    }
+
+    // ---- a ledge within reach: climb it instead of jumping at it or dropping down its face -----------
+    // (people only: the bots' paths are planned without climbing)
+    if a.human && moving_input && !wading && ((a.on_ground && a.jump_buffer > 0.0) || (!a.on_ground && a.vel.y < 5.0 && !a.launched)) {
+        let dir = wish.normalize_or_zero();
+        if let Some(top) = find_ledge(a, dir, env) {
+            let rise = top.y - a.pos.y;
+            a.mantle = Some(Mantle { from: a.pos, to: top, t: 0.0, dur: 0.26 + 0.13 * rise });
+            a.vel = Vec3::ZERO;
+            a.on_ground = false;
+            a.sprinting = false;
+            a.crouching = false;
+            a.slide_t = 0.0;
+            a.jump_buffer = 0.0;
+            a.coyote = 0.0;
+            a.peak_y = a.pos.y;
+            ev.push(Event::Mantle { actor: a.id, pos: top });
+            return res;
         }
     }
 
@@ -424,6 +591,9 @@ pub fn update_anim(a: &mut Actor, dt: f32) {
     };
     an.build = lerp(an.build, if a.build_mode { 1.0 } else { 0.0 }, damp(12.0, dt));
     an.emote = lerp(an.emote, if a.emoting { 1.0 } else { 0.0 }, damp(9.0, dt));
+    an.slide = lerp(an.slide, if a.slide_t > 0.0 && ground { 1.0 } else { 0.0 }, damp(if a.slide_t > 0.0 { 18.0 } else { 9.0 }, dt));
+    an.mantle = a.mantle.map_or(0.0, |m| (m.t / m.dur.max(0.05)).clamp(0.02, 1.0));
+    an.flinch = (an.flinch - dt * 5.0).max(0.0);
     if an.emote > 0.01 {
         an.emote_clock += dt;
     }
@@ -891,5 +1061,283 @@ mod tests {
         let steps = ev.iter().filter(|e| matches!(e, Event::Footstep { .. })).count();
         // ~6.4 m/s * 3 s / 2.15 m stride = about 8
         assert!((5..=10).contains(&steps), "{steps} footsteps");
+    }
+
+    // ---- sliding -----------------------------------------------------------------------------------
+
+    /// A level, dry, obstacle-free strip to run along +X, and a sprinting actor at the start of it.
+    fn sprinter(env: &Env, a: &mut Actor) -> Intent {
+        let start = clear_run(env, Vec2::X, 20.0, 40.0).expect("a clear run");
+        a.pos = start;
+        a.vel = Vec3::ZERO;
+        a.on_ground = true;
+        let it = Intent { wish: Vec2::X, sprint: true, ..Default::default() };
+        run(a, &it, env, 1.2);
+        assert!(a.sprinting && a.speed_xz() > RUN_SPEED * 1.2, "sprinting at {}", a.speed_xz());
+        it
+    }
+
+    #[test]
+    fn crouching_at_a_sprint_slides_low_and_fast_then_slows_to_a_crouch() {
+        let w = world();
+        let (mut a, pieces) = setup();
+        let env = Env::new(w, &pieces);
+        let it = sprinter(&env, &mut a);
+        let sprint = a.speed_xz();
+        let down = Intent { crouch: true, ..it };
+        let ev = run(&mut a, &down, &env, 0.1);
+        assert!(ev.iter().any(|e| matches!(e, Event::Slide { actor: 0, .. })), "a slide starts");
+        assert!(a.sliding() && a.crouching && !a.sprinting);
+        assert!(a.speed_xz() > sprint * 1.05, "a slide is faster than the sprint it came from: {} vs {sprint}", a.speed_xz());
+        assert_eq!(a.height(), CROUCH_HEIGHT, "and as low as a crouch");
+        // no footsteps while the boots drag along the ground
+        let ev = run(&mut a, &down, &env, 0.4);
+        assert!(!ev.iter().any(|e| matches!(e, Event::Footstep { .. })));
+        assert!(a.anim.slide > 0.8, "the body is in its slide pose: {}", a.anim.slide);
+        // it runs out of speed and ends in a crouched walk
+        let ev = run(&mut a, &down, &env, 2.0);
+        assert!(!a.sliding() && a.crouching && a.on_ground);
+        assert!((a.speed_xz() - RUN_SPEED * CROUCH_MUL).abs() < 0.4, "crouch walking at {}", a.speed_xz());
+        assert_eq!(ev.iter().filter(|e| matches!(e, Event::Slide { .. })).count(), 0, "one slide per press of the key");
+        assert!(a.anim.slide < 0.05);
+    }
+
+    #[test]
+    fn a_slide_ends_when_the_key_is_let_go_and_cannot_be_chained_at_once() {
+        let w = world();
+        let (mut a, pieces) = setup();
+        let env = Env::new(w, &pieces);
+        let it = sprinter(&env, &mut a);
+        run(&mut a, &Intent { crouch: true, ..it }, &env, 0.25);
+        assert!(a.sliding());
+        // up again
+        run(&mut a, &it, &env, 0.05);
+        assert!(!a.sliding() && !a.crouching, "standing up ends the slide");
+        // mashing the key straight away does not start another (no faster-than-sprint travel by sliding over and over)
+        let ev = run(&mut a, &Intent { crouch: true, ..it }, &env, 0.1);
+        assert!(!ev.iter().any(|e| matches!(e, Event::Slide { .. })) && !a.sliding());
+        // back to a sprint, a pause, and the next one works
+        run(&mut a, &it, &env, 1.2);
+        let ev = run(&mut a, &Intent { crouch: true, ..it }, &env, 0.1);
+        assert!(ev.iter().any(|e| matches!(e, Event::Slide { .. })) && a.sliding());
+    }
+
+    #[test]
+    fn a_walk_or_a_bot_does_not_slide_and_a_jump_ends_one_with_its_speed() {
+        let w = world();
+        let (mut a, pieces) = setup();
+        let env = Env::new(w, &pieces);
+        // walking (no sprint): crouching just crouches
+        let start = clear_run(&env, Vec2::X, 20.0, 40.0).unwrap();
+        a.pos = start;
+        let walk = Intent { wish: Vec2::X, ..Default::default() };
+        run(&mut a, &walk, &env, 1.0);
+        let ev = run(&mut a, &Intent { crouch: true, ..walk }, &env, 0.2);
+        assert!(!a.sliding() && a.crouching && !ev.iter().any(|e| matches!(e, Event::Slide { .. })));
+        // a bot at a sprint: its brain never asked for a slide, so it gets none
+        let (mut b, _) = setup();
+        b.human = false;
+        let it = sprinter(&env, &mut b);
+        let ev = run(&mut b, &Intent { crouch: true, ..it }, &env, 0.2);
+        assert!(!b.sliding() && !ev.iter().any(|e| matches!(e, Event::Slide { .. })));
+        // a person: the jump out of a slide keeps what the slide was doing
+        let (mut c, _) = setup();
+        let it = sprinter(&env, &mut c);
+        run(&mut c, &Intent { crouch: true, ..it }, &env, 0.2);
+        let fast = c.speed_xz();
+        let mut ev = vec![];
+        step_ground(&mut c, &Intent { crouch: true, jump: true, ..it }, &env, 1.0 / 60.0, &mut ev);
+        step_ground(&mut c, &Intent { crouch: true, ..it }, &env, 1.0 / 60.0, &mut ev);
+        assert!(!c.on_ground && !c.sliding(), "in the air the slide is over");
+        assert!(c.speed_xz() > fast * 0.9, "but not its speed: {} of {fast}", c.speed_xz());
+    }
+
+    #[test]
+    fn a_slide_down_a_hill_keeps_going_and_one_up_a_hill_dies_quickly() {
+        let w = world();
+        let (mut a, pieces) = setup();
+        let env = Env::new(w, &pieces);
+        // a hillside: dry, clear, falling steadily along some direction for 30 m
+        let mut found = None;
+        'search: for r in (60..560).step_by(8) {
+            for k in 0..48 {
+                let ang = k as f32 / 48.0 * std::f32::consts::TAU;
+                let p = Vec2::new(ang.cos(), ang.sin()) * r as f32;
+                let g = w.hm.gradient_at(p.x, p.y);
+                if !(0.16..0.3).contains(&g.length()) || env.water_depth(p.x, p.y) > 0.0 {
+                    continue;
+                }
+                let down = -g.normalize();
+                let ok = (0..30).all(|i| {
+                    let q = p + down * i as f32;
+                    let gq = w.hm.gradient_at(q.x, q.y);
+                    env.water_depth(q.x, q.y) == 0.0 && (-gq.dot(down)) > 0.1 && gq.length() < 0.5 && env.push_out(Vec3::new(q.x, env.terrain(q.x, q.y), q.y), RADIUS + 1.0, HEIGHT, STEP_HEIGHT).length() == 0.0
+                });
+                if ok {
+                    found = Some((p, down));
+                    break 'search;
+                }
+            }
+        }
+        let (p, down) = found.expect("a hillside to slide down");
+        let slide = |a: &mut Actor, from: Vec2, dir: Vec2| -> f32 {
+            a.pos = Vec3::new(from.x, env.terrain(from.x, from.y), from.y);
+            a.vel = Vec3::new(dir.x, 0.0, dir.y) * RUN_SPEED * SPRINT_MUL;
+            a.on_ground = true;
+            a.sprinting = true;
+            a.crouching = false;
+            a.slide_t = 0.0;
+            a.slide_cd = 0.0;
+            let it = Intent { wish: dir, sprint: true, crouch: true, ..Default::default() };
+            let mut ev = vec![];
+            let mut t = 0.0;
+            for _ in 0..600 {
+                step_ground(a, &it, &env, 1.0 / 60.0, &mut ev);
+                if !a.sliding() {
+                    break;
+                }
+                t += 1.0 / 60.0;
+            }
+            assert!(ev.iter().any(|e| matches!(e, Event::Slide { .. })));
+            t
+        };
+        let downhill = slide(&mut a, p, down);
+        let uphill = slide(&mut a, p + down * 14.0, -down);
+        assert!(downhill > SLIDE_TIME * 1.3, "downhill the slide lasts {downhill} s");
+        assert!(uphill < SLIDE_TIME, "uphill only {uphill} s");
+        assert!(a.speed_xz() <= SLIDE_MAX_SPEED + 0.1);
+    }
+
+    // ---- mantling ----------------------------------------------------------------------------------
+
+    use crate::world::collision::{Collider, Shape, Tag};
+
+    /// A box `height` tall, `depth` deep and 6 m wide standing across the actor's way 3 m along +X of a clear spot.
+    /// Returns the actor's start and the top of the box.
+    fn obstacle(env_world: &'static crate::world::World, pieces: &mut SpatialGrid, height: f32, depth: f32) -> (Vec3, f32) {
+        let start = {
+            let env = Env::new(env_world, pieces);
+            clear_run(&env, Vec2::X, 20.0, 40.0).expect("a clear run")
+        };
+        let base = start.y - 0.5;
+        let min = Vec3::new(start.x + 3.0, base, start.z - 3.0);
+        pieces.insert(Collider::new(Shape::Box { min, max: Vec3::new(min.x + depth, start.y + height, start.z + 3.0) }, Tag::Piece(0)));
+        (start, start.y + height)
+    }
+
+    #[test]
+    fn a_ledge_within_reach_is_climbed_with_the_jump_key() {
+        let w = world();
+        let (mut a, mut pieces) = setup();
+        let (start, top) = obstacle(w, &mut pieces, 1.6, 4.0);
+        let env = Env::new(w, &pieces);
+        a.pos = start;
+        // walking into it does nothing: it is a wall
+        let walk = Intent { wish: Vec2::X, ..Default::default() };
+        let ev = run(&mut a, &walk, &env, 1.5);
+        assert!(a.pos.x < start.x + 3.0 && a.on_ground && !ev.iter().any(|e| matches!(e, Event::Mantle { .. })));
+        // with the jump key the hands go up and the body follows
+        let mut ev = vec![];
+        step_ground(&mut a, &Intent { jump: true, ..walk }, &env, 1.0 / 60.0, &mut ev);
+        assert!(a.mantle.is_some(), "climbing");
+        assert!(ev.iter().any(|e| matches!(e, Event::Mantle { actor: 0, .. })) && !ev.iter().any(|e| matches!(e, Event::Jump { .. })));
+        update_anim(&mut a, 1.0 / 60.0);
+        assert!(a.anim.mantle > 0.0);
+        let ev = run(&mut a, &walk, &env, 0.3);
+        assert!(a.mantle.is_some() && !a.on_ground && a.pos.y > start.y + 0.4 && a.pos.y <= top + 1e-3, "on the way up: {:?}", a.pos);
+        assert!(ev.is_empty(), "nothing else happens meanwhile");
+        let ev = run(&mut a, &walk, &env, 0.35);
+        assert!(a.mantle.is_none() && a.on_ground, "the climb is over");
+        assert!((a.pos.y - top).abs() < 0.02 && a.pos.x > start.x + 3.0, "standing on top: {:?} (top {top})", a.pos);
+        assert_eq!(a.anim.mantle, 0.0);
+        assert!(!ev.iter().any(|e| matches!(e, Event::Land { .. } | Event::Mantle { .. })), "no fall, no second climb");
+    }
+
+    #[test]
+    fn a_wall_one_storey_high_is_caught_at_the_top_of_a_jump_and_a_taller_one_is_not() {
+        use crate::game::pieces::LEVEL_H;
+        let w = world();
+        for (height, climbed) in [(LEVEL_H, true), (LEVEL_H * 2.0, false)] {
+            let (mut a, mut pieces) = setup();
+            // as thin as a player-built wall
+            let (start, top) = obstacle(w, &mut pieces, height, crate::game::pieces::THICK);
+            let env = Env::new(w, &pieces);
+            a.pos = start;
+            let walk = Intent { wish: Vec2::X, ..Default::default() };
+            run(&mut a, &walk, &env, 1.0);
+            let mut ev = vec![];
+            let mut reached = false;
+            let mut hurt = 0.0f32;
+            for k in 0..200 {
+                // the key is held for the first moments only: one jump
+                let r = step_ground(&mut a, &Intent { jump: k < 6, ..walk }, &env, 1.0 / 60.0, &mut ev);
+                hurt = hurt.max(r.fall_damage);
+                reached |= a.on_ground && (a.pos.y - top).abs() < 0.05;
+            }
+            assert_eq!(ev.iter().any(|e| matches!(e, Event::Mantle { .. })), climbed, "a wall {height} m high");
+            assert_eq!(reached, climbed, "stood on top of a wall {height} m high");
+            if climbed {
+                // and over it: down the far side, on the ground again, unhurt
+                assert!(a.pos.x > start.x + 3.0 + crate::game::pieces::THICK, "over the wall: {:?}", a.pos);
+                assert!(a.on_ground && (a.pos.y - env.terrain(a.pos.x, a.pos.z)).abs() < 0.05);
+                assert_eq!(hurt, 0.0);
+            } else {
+                assert!(a.pos.x < start.x + 3.0, "still on this side");
+            }
+        }
+    }
+
+    #[test]
+    fn ramps_low_steps_blocked_ledges_and_bots_are_not_climbed() {
+        let w = world();
+        let walk = Intent { wish: Vec2::X, ..Default::default() };
+        let highest = std::cell::Cell::new(f32::MIN);
+        let mantled = |a: &mut Actor, env: &Env| -> bool {
+            let mut ev = vec![];
+            highest.set(f32::MIN);
+            for k in 0..150 {
+                step_ground(a, &Intent { jump: k % 40 < 5, ..walk }, env, 1.0 / 60.0, &mut ev);
+                highest.set(highest.get().max(a.pos.y));
+            }
+            ev.iter().any(|e| matches!(e, Event::Mantle { .. }))
+        };
+        // a ramp rising along the way: walked (and hopped) up
+        {
+            let (mut a, mut pieces) = setup();
+            let start = clear_run(&Env::new(w, &pieces), Vec2::X, 20.0, 40.0).unwrap();
+            let min = Vec3::new(start.x + 1.5, start.y - 0.3, start.z - 3.0);
+            pieces.insert(Collider::new(Shape::Wedge { min, max: Vec3::new(min.x + 4.5, min.y + 3.4, start.z + 3.0), dir: 0 }, Tag::Piece(0)));
+            let env = Env::new(w, &pieces);
+            a.pos = start;
+            assert!(!mantled(&mut a, &env), "a ramp is not a ledge");
+            assert!(highest.get() > start.y + 2.5, "it was walked up: as high as {} from {:?}", highest.get(), start);
+        }
+        // a kerb-high step is stepped onto
+        {
+            let (mut a, mut pieces) = setup();
+            let (start, _) = obstacle(w, &mut pieces, 0.4, 4.0);
+            let env = Env::new(w, &pieces);
+            a.pos = start;
+            assert!(!mantled(&mut a, &env));
+        }
+        // a ledge with a wall standing on it has no room on top
+        {
+            let (mut a, mut pieces) = setup();
+            let (start, top) = obstacle(w, &mut pieces, 1.6, 4.0);
+            pieces.insert(Collider::new(Shape::Box { min: Vec3::new(start.x + 3.0, top, start.z - 3.0), max: Vec3::new(start.x + 3.3, top + 3.0, start.z + 3.0) }, Tag::Piece(1)));
+            let env = Env::new(w, &pieces);
+            a.pos = start;
+            assert!(!mantled(&mut a, &env), "nowhere to stand");
+            assert!(a.pos.x < start.x + 3.0);
+        }
+        // a bot does not climb (its paths are planned without it)
+        {
+            let (mut a, mut pieces) = setup();
+            a.human = false;
+            let (start, _) = obstacle(w, &mut pieces, 1.6, 4.0);
+            let env = Env::new(w, &pieces);
+            a.pos = start;
+            assert!(!mantled(&mut a, &env));
+        }
     }
 }

@@ -9,7 +9,7 @@
 //! error rather than panicking, because the bytes come from another machine.
 
 use super::wire::*;
-use crate::game::actor::{Action, MoveMode, PieceKind};
+use crate::game::actor::{Action, Mantle, MoveMode, PieceKind};
 use crate::game::cmd::{btn, Cmd};
 use crate::game::events::*;
 use crate::game::items::*;
@@ -20,7 +20,7 @@ use crate::math::*;
 use crate::world::maps::MapKind;
 
 /// Bump when anything in this file changes shape; hosts and clients of different versions refuse each other.
-pub const VERSION: u16 = 6;
+pub const VERSION: u16 = 7;
 /// Most people in one room, the host included.
 pub const MAX_HUMANS: usize = 8;
 /// Most commands a single packet may carry.
@@ -158,6 +158,11 @@ pub struct MoveState {
     pub launched: bool,
     /// Seconds a Boogie Bomb still keeps the actor dancing in place.
     pub boogie: f32,
+    /// Seconds of slide left, and until the next one may start.
+    pub slide_t: f32,
+    pub slide_cd: f32,
+    /// A climb onto a ledge in progress.
+    pub mantle: Option<Mantle>,
 }
 
 /// A player's own actor in full: what the HUD shows and what their prediction starts from.
@@ -259,6 +264,8 @@ pub struct ActorNet {
     pub build_mode: bool,
     pub emoting: bool,
     pub glide_deployed: bool,
+    pub sliding: bool,
+    pub mantling: bool,
     pub pos: Vec3,
     pub vel: Vec3,
     pub yaw: f32,
@@ -621,6 +628,15 @@ impl MoveState {
         w.f32(self.steps);
         w.f32(self.anim_time);
         w.f32(self.boogie);
+        w.f32(self.slide_t);
+        w.f32(self.slide_cd);
+        w.bool(self.mantle.is_some());
+        if let Some(m) = &self.mantle {
+            w.vec3(m.from);
+            w.vec3(m.to);
+            w.f32(m.t);
+            w.f32(m.dur);
+        }
     }
 
     fn read(r: &mut Reader) -> Result<Self> {
@@ -629,24 +645,12 @@ impl MoveState {
         let mode = read_mode(r)?;
         let f = r.u8()?;
         let on = |k: u8| f & (1 << k) != 0;
-        Ok(MoveState {
-            pos,
-            vel,
-            mode,
-            on_ground: on(0),
-            crouching: on(1),
-            sprinting: on(2),
-            ads: on(3),
-            glide_deployed: on(4),
-            emoting: on(5),
-            launched: on(6),
-            coyote: r.f32()?,
-            jump_buffer: r.f32()?,
-            peak_y: r.f32()?,
-            steps: r.f32()?,
-            anim_time: r.f32()?,
-            boogie: r.f32()?.clamp(0.0, 30.0),
-        })
+        let (coyote, jump_buffer, peak_y, steps, anim_time) = (r.f32()?, r.f32()?, r.f32()?, r.f32()?, r.f32()?);
+        let boogie = r.f32()?.clamp(0.0, 30.0);
+        let slide_t = r.f32()?.clamp(0.0, 5.0);
+        let slide_cd = r.f32()?.clamp(0.0, 5.0);
+        let mantle = if r.bool()? { Some(Mantle { from: r.vec3()?, to: r.vec3()?, t: r.f32()?.clamp(0.0, 3.0), dur: r.f32()?.clamp(0.05, 3.0) }) } else { None };
+        Ok(MoveState { pos, vel, mode, on_ground: on(0), crouching: on(1), sprinting: on(2), ads: on(3), glide_deployed: on(4), emoting: on(5), launched: on(6), coyote, jump_buffer, peak_y, steps, anim_time, boogie, slide_t, slide_cd, mantle })
     }
 }
 
@@ -716,7 +720,8 @@ impl ActorNet {
             f |= (on as u8) << k;
         }
         w.u8(f);
-        w.u8(idx(&MoveMode::ALL, self.mode));
+        // the mode needs three bits; a slide and a climb ride in the top two of its byte
+        w.u8(idx(&MoveMode::ALL, self.mode) | (self.sliding as u8) << 6 | (self.mantling as u8) << 7);
         w.vec3(self.pos);
         for v in [self.vel.x, self.vel.y, self.vel.z] {
             w.i16((v * 32.0).round().clamp(-32767.0, 32767.0) as i16);
@@ -751,7 +756,8 @@ impl ActorNet {
         let id = r.u8()?;
         let f = r.u8()?;
         let on = |k: u8| f & (1 << k) != 0;
-        let mode = read_mode(r)?;
+        let f2 = r.u8()?;
+        let mode = *MoveMode::ALL.get((f2 & 0x3f) as usize).ok_or(WireError::Invalid("move mode"))?;
         let pos = r.vec3()?;
         let vel = Vec3::new(r.i16()? as f32 / 32.0, r.i16()? as f32 / 32.0, r.i16()? as f32 / 32.0);
         let yaw = r.angle()?;
@@ -775,7 +781,7 @@ impl ActorNet {
             return Err(WireError::Invalid("action"));
         }
         let progress = r.unit()?;
-        Ok(ActorNet { id, alive: on(0), mode, on_ground: on(1), crouching: on(2), sprinting: on(3), ads: on(4), build_mode: on(5), emoting: on(6), glide_deployed: on(7), pos, vel, yaw, pitch, body_yaw, hp, shield, held, action, progress })
+        Ok(ActorNet { id, alive: on(0), mode, on_ground: on(1), crouching: on(2), sprinting: on(3), ads: on(4), build_mode: on(5), emoting: on(6), glide_deployed: on(7), sliding: f2 & 0x40 != 0, mantling: f2 & 0x80 != 0, pos, vel, yaw, pitch, body_yaw, hp, shield, held, action, progress })
     }
 }
 
@@ -1215,6 +1221,28 @@ fn write_event(w: &mut Writer, e: &Event) {
             actor(w, *a);
             w.vec3(*pos);
         }
+        Event::Slide { actor: a, pos, surface } => {
+            w.u8(33);
+            actor(w, *a);
+            w.vec3(*pos);
+            w.u8(idx(&Surface::ALL, *surface));
+        }
+        Event::Mantle { actor: a, pos } => {
+            w.u8(34);
+            actor(w, *a);
+            w.vec3(*pos);
+        }
+        Event::ShieldBreak { actor: a, attacker, pos } => {
+            w.u8(35);
+            actor(w, *a);
+            w.opt_u8(*attacker);
+            w.vec3(*pos);
+        }
+        Event::Collapse { pos, count } => {
+            w.u8(36);
+            w.vec3(*pos);
+            w.u16((*count).min(65535) as u16);
+        }
         Event::Noise { .. } => unreachable!("noise is not sent"),
     }
 }
@@ -1277,6 +1305,10 @@ fn read_event(r: &mut Reader) -> Result<Event> {
         30 => Event::Boogie { pos: r.vec3()? },
         31 => Event::Launch { actor: actor(r)?, pos: r.vec3()? },
         32 => Event::TrapPlaced { actor: actor(r)?, pos: r.vec3()? },
+        33 => Event::Slide { actor: actor(r)?, pos: r.vec3()?, surface: read_surface(r)? },
+        34 => Event::Mantle { actor: actor(r)?, pos: r.vec3()? },
+        35 => Event::ShieldBreak { actor: actor(r)?, attacker: r.opt_u8()?, pos: r.vec3()? },
+        36 => Event::Collapse { pos: r.vec3()?, count: r.u16()? as u32 },
         _ => return Err(WireError::Invalid("event")),
     })
 }
@@ -1491,7 +1523,7 @@ mod tests {
             build_mode: true,
             build_piece: PieceKind::Ramp,
             build_mat: Mat::Metal,
-            mv: MoveState { pos: v(1.0, 2.0, 3.0), vel: v(-4.0, 0.5, 6.0), mode: MoveMode::Glide, on_ground: false, crouching: true, sprinting: false, ads: true, glide_deployed: true, emoting: false, coyote: 0.05, jump_buffer: 0.1, peak_y: 77.0, steps: 1.25, anim_time: 31.5, launched: true, boogie: 2.5 },
+            mv: MoveState { pos: v(1.0, 2.0, 3.0), vel: v(-4.0, 0.5, 6.0), mode: MoveMode::Glide, on_ground: false, crouching: true, sprinting: false, ads: true, glide_deployed: true, emoting: false, coyote: 0.05, jump_buffer: 0.1, peak_y: 77.0, steps: 1.25, anim_time: 31.5, launched: true, boogie: 2.5, slide_t: 0.5, slide_cd: 0.25, mantle: Some(Mantle { from: v(1.0, 2.0, 3.0), to: v(1.5, 3.5, 3.0), t: 0.125, dur: 0.5 }) },
             regen: 37.5,
         }
     }
@@ -1508,6 +1540,8 @@ mod tests {
             build_mode: false,
             emoting: id == 3,
             glide_deployed: false,
+            sliding: id == 2,
+            mantling: id == 4,
             pos: v(id as f32 * 3.0, 10.0, -5.5),
             vel: v(1.5, 0.0, -6.25),
             yaw: 1.25,
@@ -1552,6 +1586,11 @@ mod tests {
             Event::Footstep { actor: 3, pos: p, surface: Surface::Water },
             Event::Jump { actor: 4, pos: p },
             Event::Land { actor: 5, pos: p, speed: 12.5, surface: Surface::Stone },
+            Event::Slide { actor: 5, pos: p, surface: Surface::Sand },
+            Event::Mantle { actor: 6, pos: p },
+            Event::ShieldBreak { actor: 2, attacker: Some(1), pos: p },
+            Event::ShieldBreak { actor: 2, attacker: None, pos: p },
+            Event::Collapse { pos: p, count: 7 },
             Event::Shot { actor: 6, pos: p, weapon: WeaponKind::Shotgun, end: v(9.0, 9.0, 9.0), hit_actor: true },
             Event::Impact { pos: p, normal: v(0.0, 1.0, 0.0), kind: ImpactKind::Foliage },
             Event::Tracer { from: p, to: v(50.0, 1.0, 2.0), weapon: WeaponKind::Sniper },
@@ -1673,7 +1712,8 @@ mod tests {
     fn a_snapshot_for_a_full_match_fits_in_a_few_kilobytes() {
         let n = snapshot(60).encode_len();
         assert!(n < 2600, "{n} bytes for 60 actors");
-        assert!(snapshot(10).encode_len() < 700);
+        let n = snapshot(10).encode_len();
+        assert!(n < 700, "{n} bytes for 10 actors");
     }
 
     impl Snapshot {

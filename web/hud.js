@@ -57,6 +57,8 @@ export class Hud {
     this.spectateHint = 0;
     this.banners = []; // "ELIMINATED name" popups for the player's own kills
     this.seenFeed = new Set();
+    this.gap = null; // the crosshair's opening, eased towards the weapon's spread
+    this.dt = 0.016;
   }
 
   /** Forget everything tied to the previous match (pickup notices, banners, change detection). */
@@ -99,6 +101,7 @@ export class Hud {
   // ---- main entry ------------------------------------------------------------------------------------------
   draw(s, dt) {
     this.time += dt;
+    this.dt = dt;
     const ctx = this.ctx;
     this.clear();
     if (!s) return;
@@ -110,6 +113,7 @@ export class Hud {
     const dead = s.dead;
 
     this.damageIndicators(s, W, H, S);
+    if (!dead) this.shieldFlash(s, W, H, S);
     if (!dead || s.spec) {
       this.compass(s, W, S);
       this.minimap(s, W, S);
@@ -205,6 +209,20 @@ export class Hud {
       const k = 0.6 + 0.4 * Math.sin(this.time * 6);
       this.text('▲ SLURPING', x, y - 40 * S, 17 * S, `rgba(120,230,255,${k})`, 'left');
     }
+  }
+
+  // The player's shield just shattered: the edges of the screen flash blue and the bars say so.
+  shieldFlash(s, W, H, S) {
+    if (!(s.shb > 0)) return;
+    const ctx = this.ctx;
+    const k = Math.min(1, s.shb);
+    ctx.save();
+    const g = ctx.createRadialGradient(W / 2, H / 2, Math.min(W, H) * 0.32, W / 2, H / 2, Math.hypot(W, H) * 0.56);
+    g.addColorStop(0, 'rgba(70,160,255,0)');
+    g.addColorStop(1, `rgba(70,160,255,${0.55 * k * k})`);
+    ctx.fillStyle = g; ctx.fillRect(0, 0, W, H);
+    ctx.restore();
+    if (k > 0.25) this.text('SHIELD BROKEN', 36 * S, H - 122 * S - (1 - k) * 10 * S, 20 * S, `rgba(140,205,255,${Math.min(1, (k - 0.25) * 3)})`, 'left');
   }
 
   // A Boogie Bomb got you: you can't stop dancing for a few seconds.
@@ -342,26 +360,39 @@ export class Hud {
       return;
     }
     const ads = s.aim;
-    const gap = (w ? (11 - 6 * ads) : 5) * S;
-    const len = (w ? 10 : 6) * S;
+    // The crosshair opens to the cone the next shot will fall in: it grows with every shot of a burst, with running,
+    // jumping and sliding, and closes again when the gun is held still or aimed. What it shows is what the gun does.
+    const cone = w ? (w.spread || 0) * H / 2 : 0;
+    const want = w ? Math.max((5 - 2 * ads) * S, cone) : 5 * S;
+    this.gap = this.gap == null ? want : this.gap + (want - this.gap) * Math.min(1, this.dt * (want > this.gap ? 30 : 12));
+    const gap = this.gap + (w ? 2.5 * S : 0);
+    const len = (w ? 9 + 2 * (w.kick || 0) : 6) * S;
+    const ring = w && w.pellets > 1; // a shotgun throws a pattern: its crosshair is the circle the pellets land in
     ctx.save();
     ctx.lineCap = 'butt';
     const draw = (col, lw) => {
       ctx.strokeStyle = col; ctx.lineWidth = lw;
       ctx.beginPath();
       if (w && !s.build.on) {
-        ctx.moveTo(cx - gap - len, cy); ctx.lineTo(cx - gap, cy);
-        ctx.moveTo(cx + gap, cy); ctx.lineTo(cx + gap + len, cy);
-        ctx.moveTo(cx, cy - gap - len); ctx.lineTo(cx, cy - gap);
-        ctx.moveTo(cx, cy + gap); ctx.lineTo(cx, cy + gap + len);
+        if (ring) {
+          for (let q = 0; q < 4; q++) {
+            const a0 = q * Math.PI / 2 + 0.3, a1 = (q + 1) * Math.PI / 2 - 0.3;
+            ctx.moveTo(cx + Math.cos(a0) * gap, cy + Math.sin(a0) * gap); ctx.arc(cx, cy, gap, a0, a1);
+          }
+        } else {
+          ctx.moveTo(cx - gap - len, cy); ctx.lineTo(cx - gap, cy);
+          ctx.moveTo(cx + gap, cy); ctx.lineTo(cx + gap + len, cy);
+          ctx.moveTo(cx, cy - gap - len); ctx.lineTo(cx, cy - gap);
+          ctx.moveTo(cx, cy + gap); ctx.lineTo(cx, cy + gap + len);
+        }
       } else {
         ctx.moveTo(cx - 5 * S, cy); ctx.lineTo(cx + 5 * S, cy); ctx.moveTo(cx, cy - 5 * S); ctx.lineTo(cx, cy + 5 * S);
       }
       ctx.stroke();
     };
-    draw('rgba(10,14,40,.85)', 5 * S);
-    draw('#fff', 2.4 * S);
-    ctx.fillStyle = '#fff'; ctx.beginPath(); ctx.arc(cx, cy, 1.8 * S, 0, Math.PI * 2); ctx.fill();
+    draw('rgba(10,14,40,.85)', Math.max(4, 5 * S));
+    draw('#fff', Math.max(2, 2.4 * S));
+    ctx.fillStyle = '#fff'; ctx.beginPath(); ctx.arc(cx, cy, Math.max(1.6, 1.8 * S), 0, Math.PI * 2); ctx.fill();
     // reload ring
     if (w && w.reload > 0) {
       ctx.strokeStyle = 'rgba(8,12,40,.7)'; ctx.lineWidth = 8 * S; ctx.beginPath(); ctx.arc(cx, cy, 36 * S, 0, Math.PI * 2); ctx.stroke();
@@ -369,6 +400,25 @@ export class Hud {
       this.text('RELOADING', cx, cy + 66 * S, 20 * S, '#ffe94a', 'center');
     } else if (w && w.mag === 0 && w.res === 0) {
       this.text('OUT OF AMMO', cx, cy + 66 * S, 20 * S, '#ff7d7d', 'center');
+    } else if (w && w.mag === 0) {
+      this.text('RELOAD  [R]', cx, cy + 66 * S, 20 * S, `rgba(255,233,74,${0.65 + 0.35 * Math.sin(this.time * 9)})`, 'center');
+    } else if (w && w.magMax >= 4 && w.mag <= Math.ceil(w.magMax * 0.2)) {
+      this.text('LOW AMMO', cx, cy + 66 * S, 17 * S, `rgba(255,190,90,${0.55 + 0.3 * Math.sin(this.time * 7)})`, 'center');
+    }
+    // somebody's shield just shattered under the player's fire: a blue ring bursts out of the crosshair
+    if (s.shc > 0) {
+      const k = 1 - Math.min(1, s.shc);
+      ctx.globalAlpha = Math.min(1, s.shc * 1.4);
+      ctx.strokeStyle = '#7fd0ff'; ctx.lineWidth = (4 - 2.5 * k) * S;
+      ctx.beginPath(); ctx.arc(cx, cy, (16 + 34 * k) * S, 0, Math.PI * 2); ctx.stroke();
+      ctx.beginPath();
+      for (let q = 0; q < 6; q++) {
+        const a = q * Math.PI / 3 + 0.5, r0 = (20 + 34 * k) * S, r1 = r0 + (10 - 6 * k) * S;
+        ctx.moveTo(cx + Math.cos(a) * r0, cy + Math.sin(a) * r0); ctx.lineTo(cx + Math.cos(a) * r1, cy + Math.sin(a) * r1);
+      }
+      ctx.stroke();
+      ctx.globalAlpha = 1;
+      if (s.shc > 0.35) this.text('SHIELD CRACKED', cx, cy - 58 * S, 17 * S, `rgba(140,210,255,${Math.min(1, (s.shc - 0.35) * 3)})`, 'center');
     }
     // hit marker
     if (s.hit.t > 0) {

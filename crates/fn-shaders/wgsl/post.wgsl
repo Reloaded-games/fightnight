@@ -2,15 +2,17 @@
 // (tone mapping, colour grading, vignette, FXAA, damage / storm tints).
 
 struct PostU {
-    a: vec4<f32>,   // texel.xy (of the source), threshold, knee
+    a: vec4<f32>,   // texel.xy (of the source), threshold, knee (composite: occlusion strength, sun shaft strength)
     b: vec4<f32>,   // exposure, saturation, bloom strength, damage flash
     c: vec4<f32>,   // vignette, storm tint, time, fxaa (0/1)
     d: vec4<f32>,   // screen w, h, -, -
+    e: vec4<f32>,   // rush of speed (0..1), debug view (1 = occlusion, 2 = sun shafts), -, -
 };
 @group(0) @binding(0) var<uniform> P: PostU;
 @group(0) @binding(1) var src_tex: texture_2d<f32>;
 @group(0) @binding(2) var bloom_tex: texture_2d<f32>;
 @group(0) @binding(3) var samp: sampler;
+@group(0) @binding(4) var ao_tex: texture_2d<f32>;   // r: ambient occlusion, g: sun shafts (see ao.wgsl)
 
 struct VOut {
     @builtin(position) clip: vec4<f32>,
@@ -120,14 +122,54 @@ fn grade(hdr: vec3<f32>) -> vec3<f32> {
     return clamp(c, vec3<f32>(0.0), vec3<f32>(1.0));
 }
 
+// The occlusion and shaft terms, softened. They are worked out at half resolution with a few taps per pixel, turned
+// by an ordered 4x4 pattern, so the average of any 4x4 block of them has no pattern left. Four bilinear fetches at
+// the corners where four texels meet are exactly such a block.
+fn scene_light(uv: vec2<f32>) -> vec2<f32> {
+    let t = P.a.xy * 2.0;
+    let c = round(uv / t) * t;
+    var s = textureSampleLevel(ao_tex, samp, c + vec2<f32>(-t.x, -t.y), 0.0).rg;
+    s = s + textureSampleLevel(ao_tex, samp, c + vec2<f32>(t.x, -t.y), 0.0).rg;
+    s = s + textureSampleLevel(ao_tex, samp, c + vec2<f32>(-t.x, t.y), 0.0).rg;
+    s = s + textureSampleLevel(ao_tex, samp, c + vec2<f32>(t.x, t.y), 0.0).rg;
+    return s * 0.25;
+}
+
+// The scene's light at a point of the screen. At speed (a sprint, a slide, a dive out of the sky) the edges of the
+// picture streak towards the middle.
+fn scene_hdr(uv: vec2<f32>) -> vec3<f32> {
+    if (P.e.x < 0.01) {
+        return clean(textureSampleLevel(src_tex, samp, uv, 0.0).rgb);
+    }
+    let q = uv - vec2<f32>(0.5);
+    let pull = q * (dot(q, q) * 0.17 * P.e.x);
+    var c = vec3<f32>(0.0);
+    for (var i = 0; i < 5; i = i + 1) {
+        c = c + clean(textureSampleLevel(src_tex, samp, uv - pull * (f32(i) * 0.25), 0.0).rgb);
+    }
+    return c * 0.2;
+}
+
 fn fetch_graded(uv: vec2<f32>) -> vec3<f32> {
-    let h = clean(textureSampleLevel(src_tex, samp, uv, 0.0).rgb);
+    var h = scene_hdr(uv);
+    if (P.a.z > 0.0 || P.a.w > 0.0) {
+        let l = scene_light(uv);
+        // creases and contact shadows darken (a little more in the blues, like skylight being shut out), and the
+        // sun spills through the gaps
+        let occ = mix(1.0, l.x, P.a.z);
+        h = h * vec3<f32>(occ, occ, mix(1.0, occ, 0.85)) + vec3<f32>(1.0, 0.82, 0.55) * (l.y * P.a.w);
+    }
     let b = clean(textureSampleLevel(bloom_tex, samp, uv, 0.0).rgb);
     return grade(h + b * P.b.z);
 }
 
 @fragment
 fn fs_composite(v: VOut) -> @location(0) vec4<f32> {
+    if (P.e.y > 0.5) {
+        // debugging: the occlusion or the shaft term on its own
+        let l = scene_light(v.uv);
+        return vec4<f32>(vec3<f32>(select(l.x, l.y, P.e.y > 1.5)), 1.0);
+    }
     var col: vec3<f32>;
     if (P.c.w > 0.5) {
         // FXAA-lite on the graded image

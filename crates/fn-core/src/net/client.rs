@@ -353,6 +353,9 @@ impl Client {
         p.anim.time = m.anim_time;
         p.launched = m.launched;
         p.boogie = m.boogie;
+        p.slide_t = m.slide_t;
+        p.slide_cd = m.slide_cd;
+        p.mantle = m.mantle;
         if !own.alive || m.mode == MoveMode::Dead {
             self.pending.clear();
             self.offset = Vec3::ZERO;
@@ -531,12 +534,12 @@ impl Client {
         if matches!(a.mode, MoveMode::Ground | MoveMode::Swim) {
             let has_weapon = a.inv.selected_weapon().is_some();
             let reloading = matches!(a.action, Action::Reload { .. });
-            a.ads = it.ads && has_weapon && !a.build_mode && a.mode == MoveMode::Ground && !reloading;
+            a.ads = it.ads && has_weapon && !a.build_mode && a.mode == MoveMode::Ground && !reloading && a.mantle.is_none();
         }
         if live {
             self.last_intent = it;
             for e in ev {
-                if matches!(e, Event::Footstep { .. } | Event::Jump { .. } | Event::Land { .. }) {
+                if matches!(e, Event::Footstep { .. } | Event::Jump { .. } | Event::Land { .. } | Event::Slide { .. } | Event::Mantle { .. }) {
                     self.game.events.push(e);
                 }
             }
@@ -701,6 +704,8 @@ impl Client {
         a.glide_deployed = p.glide_deployed;
         a.emoting = p.emoting;
         a.boogie = p.boogie;
+        a.slide_t = p.slide_t;
+        a.mantle = p.mantle;
         a.pos = if p.mode == MoveMode::Bus { bus_pos } else { p.pos + self.offset };
         if p.mode == MoveMode::Bus {
             a.body_yaw = yaw_of(self.game.bus.dir);
@@ -731,6 +736,10 @@ impl Client {
             }
             if !a.alive {
                 a.dead_time += dt;
+            }
+            // a climb seen from afar has no path, only a clock for its animation
+            if let Some(m) = a.mantle.as_mut() {
+                m.t = (m.t + dt).min(m.dur * 0.97);
             }
             if a.mode != MoveMode::Dead {
                 movement::update_anim(a, dt);
@@ -775,6 +784,7 @@ impl Client {
             Event::Damage { target, .. } => {
                 if let Some(a) = g.actors.get_mut(*target) {
                     a.hit_flash = 1.0;
+                    a.anim.flinch = 1.0;
                 }
             }
             _ => {}
@@ -838,6 +848,8 @@ fn apply_sample(a: &mut Actor, s: &ActorNet, _mix: f32) {
     a.build_mode = s.build_mode;
     a.emoting = s.emoting;
     a.glide_deployed = s.glide_deployed;
+    a.slide_t = if s.sliding { 0.2 } else { 0.0 };
+    a.mantle = if s.mantling { Some(a.mantle.unwrap_or(Mantle { from: s.pos, to: s.pos, t: 0.0, dur: 0.48 })) } else { None };
     a.hp = s.hp as f32;
     a.shield = s.shield as f32;
     // what is in their hands

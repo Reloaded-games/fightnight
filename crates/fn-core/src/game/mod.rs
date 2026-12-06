@@ -394,8 +394,14 @@ pub struct Game {
     pub hit_marker: f32,
     pub hit_marker_kind: u8,
     pub hurt_flash: f32,
+    /// The player's own shield just shattered (1 at the break, fading): the HUD flashes blue.
+    pub shield_break: f32,
+    /// The player just shattered somebody else's shield (1 at the break, fading).
+    pub shield_crack: f32,
     pub toast: Vec<(String, f32, u8)>,
     pub placement_preview: Option<Placement>,
+    /// Pieces of a structure that lost its footing, and the seconds each still hangs on for (see `building`).
+    pub collapsing: Vec<(PieceKey, f32)>,
     pub interact_target: Option<loot::Target>,
     pub alive_cache: usize,
     /// A* searches bots may still start this tick (keeps frames smooth when many bots re-plan).
@@ -481,8 +487,11 @@ impl Game {
             hit_marker: 0.0,
             hit_marker_kind: 0,
             hurt_flash: 0.0,
+            shield_break: 0.0,
+            shield_crack: 0.0,
             toast: vec![],
             placement_preview: None,
+            collapsing: vec![],
             interact_target: None,
             alive_cache: 0,
             ai_paths_left: 0,
@@ -665,6 +674,7 @@ impl Game {
         utility::update(self, dt);
         loot::update_pickups(self, dt);
         self.pieces.tick(dt);
+        self.update_collapse(dt);
         self.update_felled(dt);
         matchflow::check_victory(self);
     }
@@ -684,9 +694,12 @@ impl Game {
             self.handle_event(e);
         }
         self.events = evs;
+        self.fx.ambient(&self.actors, dt);
         self.fx.update(dt);
         self.hit_marker = (self.hit_marker - dt).max(0.0);
         self.hurt_flash = (self.hurt_flash - dt * 2.2).max(0.0);
+        self.shield_break = (self.shield_break - dt * 1.6).max(0.0);
+        self.shield_crack = (self.shield_crack - dt * 2.2).max(0.0);
         self.cam_shake = (self.cam_shake - dt * 2.5).max(0.0);
         for f in &mut self.feed {
             f.age += dt;
@@ -823,7 +836,13 @@ impl Game {
         movement::update_body(&mut self.actors[i], it, dt);
         movement::update_anim(&mut self.actors[i], dt);
         if matches!(self.actors[i].mode, MoveMode::Ground | MoveMode::Swim) {
-            self.handle_items(i, it, dt);
+            if self.actors[i].mantle.is_some() {
+                // both hands are on the ledge: nothing is fired, aimed, placed or reloaded until the climb is over
+                let busy = Intent { fire: false, fire_pressed: false, ads: false, place: false, reload: false, ..*it };
+                self.handle_items(i, &busy, dt);
+            } else {
+                self.handle_items(i, it, dt);
+            }
         }
     }
 
@@ -867,6 +886,30 @@ impl Game {
                 self.last_hurt_dir = *from;
                 self.cam_shake = self.cam_shake.max(0.35);
             }
+            // the player's own gun kicks the view a little, the big ones a lot
+            Event::Shot { actor, weapon, .. } if *actor == self.local => {
+                let kick = match weapon {
+                    WeaponKind::Pistol => 0.2,
+                    WeaponKind::Smg => 0.13,
+                    WeaponKind::AssaultRifle => 0.18,
+                    WeaponKind::Shotgun => 0.6,
+                    WeaponKind::Sniper => 0.7,
+                    WeaponKind::RocketLauncher => 0.55,
+                };
+                self.cam_shake = self.cam_shake.max(kick);
+            }
+            Event::ShieldBreak { actor, attacker, .. } => {
+                if *actor == self.local {
+                    self.shield_break = 1.0;
+                    self.cam_shake = self.cam_shake.max(0.5);
+                } else if *attacker == Some(self.local) {
+                    // the player cracked somebody's shield: the crosshair says so
+                    self.shield_crack = 1.0;
+                }
+            }
+            Event::Land { actor, speed, .. } if *actor == self.local && *speed > 9.0 => {
+                self.cam_shake = self.cam_shake.max(((speed - 9.0) / 14.0).clamp(0.0, 0.6));
+            }
             Event::Eliminated { victim, killer, weapon, storm } => {
                 let name = |i: usize| self.actors.get(i).map(|a| a.name.clone()).unwrap_or_default();
                 let entry = FeedEntry { killer: killer.map(name), victim: name(*victim), weapon: weapon.unwrap_or("").to_string(), by_player: *killer == Some(self.local), victim_is_player: *victim == self.local, storm: *storm, age: 0.0 };
@@ -904,7 +947,8 @@ impl Game {
     /// The point on the body axis at shoulder height, from which the shoulder pivot sits out to the right.
     fn pivot_axis(&self, idx: usize) -> Vec3 {
         let a = &self.actors[idx];
-        Vec3::new(a.pos.x, a.eye_smooth.max(a.pos.y - 0.5) + if a.crouching { 1.08 } else { 1.52 }, a.pos.z)
+        // (the height eases with the crouch instead of jumping, and a slide is lower still)
+        Vec3::new(a.pos.x, a.eye_smooth.max(a.pos.y - 0.5) + lerp(1.52, 1.08, a.anim.crouch.clamp(0.0, 1.0)) - 0.14 * a.anim.slide.clamp(0.0, 1.0), a.pos.z)
     }
 
     /// How far out to the right of the body axis the shoulder pivot sits. The shoulder is further out than the body is
@@ -938,7 +982,11 @@ impl Game {
         let (mut pivot, mut dir) = self.camera_pivot(idx);
         let env = self.env();
         let airborne = matches!(a.mode, MoveMode::Freefall | MoveMode::Glide | MoveMode::Bus);
-        let mut back = if airborne { 7.5 } else { lerp(self.cam_dist, self.cam_dist * 0.62, a.anim.aim) };
+        let mut back = if airborne { 7.5 } else { lerp(self.cam_dist, self.cam_dist * 0.62, a.anim.aim) * (1.0 + 0.1 * a.anim.slide) };
+        if !airborne {
+            // a landing sinks the view for a moment
+            pivot.y -= 0.16 * a.anim.land.clamp(0.0, 1.0);
+        }
         if self.vehicle_for_actor(idx).is_some() { back = 7.4; }
         let mut lift = if airborne { 0.8 } else { 0.18 };
         let mut aim_low = 0.0;
@@ -983,10 +1031,12 @@ impl Game {
             let zoom = kind.def().ads_zoom;
             fov *= lerp(1.0, zoom, a.anim.aim);
         }
-        fov += a.anim.sprint * 0.07;
+        fov += a.anim.sprint * 0.07 + a.anim.slide * 0.1;
         if airborne {
             fov += 0.12;
         }
+        // each shot punches the view in a touch
+        fov *= 1.0 - 0.012 * a.anim.recoil.clamp(0.0, 1.0);
         let roll = if a.mode == MoveMode::Glide { -a.anim.lean_side * 0.12 } else { 0.0 };
         let target = pivot + dir * 40.0 - Vec3::Y * aim_low;
         let look = (target - pos).normalize_or_zero();

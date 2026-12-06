@@ -51,6 +51,26 @@ pub fn is_explosive(source: &str) -> bool {
     source == WeaponKind::RocketLauncher.name() || source == UtilityKind::FragGrenade.name()
 }
 
+/// The half-angle (degrees) of the cone the actor's next shot with this weapon falls in: the weapon's own spread, opened
+/// by the bloom of the shots before it, by moving, by being in the air or in a slide, and closed a little by a crouch.
+/// The crosshair draws exactly this.
+pub fn spread_deg(a: &Actor, def: &WeaponDef) -> f32 {
+    let base = if a.ads { def.spread_ads } else { def.spread_hip };
+    let mut s = base * (1.0 + a.bloom);
+    if !a.ads {
+        s *= 1.0 + 0.6 * (a.speed_xz() / movement::RUN_SPEED).clamp(0.0, 1.0);
+    }
+    if !a.on_ground {
+        s *= 1.8;
+    } else if a.sliding() {
+        // a slide is no steadier than a run, however low it is
+        s *= 1.25;
+    } else if a.crouching {
+        s *= 0.75;
+    }
+    s
+}
+
 pub fn noise_radius(kind: WeaponKind) -> f32 {
     match kind {
         WeaponKind::Pistol => 60.0,
@@ -409,21 +429,7 @@ impl Game {
         let (origin, aim) = self.shot_ray(i);
         let muzzle = self.muzzle_pos(i);
         // ---- spread ---------------------------------------------------------------
-        let spread_deg = {
-            let a = &self.actors[i];
-            let base = if a.ads { def.spread_ads } else { def.spread_hip };
-            let mut s = base * (1.0 + a.bloom);
-            if !a.ads {
-                s *= 1.0 + 0.6 * (a.speed_xz() / movement::RUN_SPEED).clamp(0.0, 1.0);
-            }
-            if !a.on_ground {
-                s *= 1.8;
-            } else if a.crouching {
-                s *= 0.75;
-            }
-            s
-        };
-        let spread = spread_deg * DEG;
+        let spread = spread_deg(&self.actors[i], def) * DEG;
         // ---- consume ammo / set cooldown ---------------------------------------------
         {
             let a = &mut self.actors[i];
@@ -610,10 +616,13 @@ impl Game {
 
     pub fn damage_piece(&mut self, id: u32, amount: f32, _by: Option<usize>) {
         let pos_mat = self.pieces.get(id).map(|p| (shape_center(p), p.mat));
-        if self.pieces.damage(id, amount).is_some() {
+        if let Some(gone) = self.pieces.damage(id, amount) {
             if let Some((pos, mat)) = pos_mat {
                 self.events.push(Event::PieceDestroyed { pos, mat });
             }
+            // what it alone was holding up comes down after it
+            let bb = crate::game::pieces::shape_of_footed(&gone.key, gone.base_y, gone.footing).aabb();
+            self.start_collapse(&bb);
         }
     }
 
@@ -638,7 +647,7 @@ impl Game {
                 return false;
             }
         }
-        let (on_shield, hp_after, dealt);
+        let (on_shield, hp_after, dealt, shield_broke);
         {
             let a = &mut self.actors[victim];
             // what this hit can actually take off the victim: overkill is not damage dealt
@@ -650,8 +659,10 @@ impl Game {
                 a.shield -= absorbed;
                 remain -= absorbed;
             }
+            shield_broke = absorbed > 0.0 && a.shield <= 0.0;
             a.hp -= remain;
             a.hit_flash = 1.0;
+            a.anim.flinch = 1.0;
             a.emoting = false;
             a.last_damage_from = attacker.filter(|&x| x != victim);
             a.last_damage_time = self.time;
@@ -661,6 +672,10 @@ impl Game {
         let killed = hp_after <= 0.0;
         let from = attacker.map(|x| self.actors[x].pos);
         self.events.push(Event::Damage { target: victim, attacker, amount, on_shield, headshot, pos: hit_pos });
+        if shield_broke {
+            let pos = self.actors[victim].chest();
+            self.events.push(Event::ShieldBreak { actor: victim, attacker: attacker.filter(|&x| x != victim), pos });
+        }
         if let Some(at) = attacker {
             if at != victim {
                 self.actors[at].damage_dealt += dealt;
@@ -1554,5 +1569,70 @@ mod tests {
         assert_eq!(g.actors[b].hp, 500.0, "the wall protects the target");
         let left = g.pieces.iter().next().map(|p| p.hp);
         assert!(left.is_none_or(|l| l < hp0), "bullets damage the wall");
+    }
+
+    #[test]
+    fn a_shield_shatters_once_when_the_last_of_it_goes_and_both_sides_are_told() {
+        let mut g = game(2, true);
+        let (me, bot) = duel(&mut g, 12.0);
+        g.actors[bot].shield = 20.0;
+        g.actors[bot].hp = 100.0;
+        let chest = g.actors[bot].chest();
+        // a hit the shield soaks up whole: it holds
+        g.events.clear();
+        g.damage_actor(bot, 12.0, Some(me), "Assault Rifle", false, chest, false);
+        assert!(!g.events.iter().any(|e| matches!(e, Event::ShieldBreak { .. })));
+        assert!(g.actors[bot].anim.flinch > 0.9, "a hit jolts the body");
+        // the next takes the rest of it and bites into the health: one shatter, credited to the shooter
+        g.damage_actor(bot, 30.0, Some(me), "Assault Rifle", false, chest, false);
+        let breaks: Vec<_> = g.events.iter().filter(|e| matches!(e, Event::ShieldBreak { .. })).collect();
+        assert_eq!(breaks.len(), 1);
+        assert!(matches!(breaks[0], Event::ShieldBreak { actor, attacker: Some(by), .. } if *actor == bot && *by == me));
+        assert_eq!(g.actors[bot].shield, 0.0);
+        // with no shield left there is nothing more to break
+        g.damage_actor(bot, 10.0, Some(me), "Assault Rifle", false, chest, false);
+        assert_eq!(g.events.iter().filter(|e| matches!(e, Event::ShieldBreak { .. })).count(), 1);
+        // the player's screen says so: the crosshair for one they cracked, a flash for their own
+        g.finish_frame(1.0 / 60.0);
+        assert!(g.shield_crack > 0.9 && g.shield_break == 0.0);
+        g.events.clear();
+        g.actors[me].shield = 5.0;
+        let at = g.actors[me].chest();
+        g.damage_actor(me, 9.0, Some(bot), "Assault Rifle", false, at, false);
+        g.finish_frame(1.0 / 60.0);
+        assert!(g.shield_break > 0.9, "the player's own shield went");
+    }
+
+    #[test]
+    fn the_spread_the_crosshair_shows_is_the_spread_the_gun_has() {
+        let mut g = game(1, true);
+        equip(&mut g, PLAYER, WeaponKind::AssaultRifle, Rarity::Rare);
+        let def = WeaponKind::AssaultRifle.def();
+        let a = &mut g.actors[PLAYER];
+        a.on_ground = true;
+        a.vel = Vec3::ZERO;
+        a.bloom = 0.0;
+        let still = spread_deg(a, def);
+        assert_eq!(still, def.spread_hip);
+        a.ads = true;
+        assert_eq!(spread_deg(a, def), def.spread_ads);
+        a.ads = false;
+        a.bloom = 1.0;
+        assert!(spread_deg(a, def) > still * 1.9, "a burst opens it");
+        a.bloom = 0.0;
+        a.vel = Vec3::new(movement::RUN_SPEED, 0.0, 0.0);
+        let running = spread_deg(a, def);
+        assert!(running > still * 1.5);
+        a.crouching = true;
+        a.vel = Vec3::ZERO;
+        assert!(spread_deg(a, def) < still, "a crouch steadies it");
+        // a slide is as low as a crouch and no steadier than a run
+        a.slide_t = 0.5;
+        a.vel = Vec3::new(movement::RUN_SPEED * 1.5, 0.0, 0.0);
+        assert!(spread_deg(a, def) > running);
+        a.slide_t = 0.0;
+        a.crouching = false;
+        a.on_ground = false;
+        assert!(spread_deg(a, def) > running, "in the air it is widest");
     }
 }

@@ -63,6 +63,13 @@ struct Targets {
     hdr_view: TextureView,
     depth_view: TextureView,
     bloom: Vec<BloomLevel>,
+    /// Half-resolution occlusion and sun shafts (see `ao.wgsl`).
+    ao_view: TextureView,
+}
+
+struct AoPass {
+    ubuf: Buffer,
+    bg: BindGroup,
 }
 
 struct PostPass {
@@ -74,6 +81,7 @@ struct PostSet {
     passes: Vec<PostPass>,
     composite: PostPass,
     capture_composite: PostPass,
+    ao: AoPass,
 }
 
 struct Capture {
@@ -127,6 +135,8 @@ pub struct Renderer {
     capture: Option<Capture>,
     pub stats: RenderStats,
     pub frame_index: u64,
+    /// What the composite shows: 0 the game, 1 the occlusion term alone, 2 the sun shafts alone (debugging).
+    pub debug_view: u32,
 }
 
 fn create_targets(device: &Device, w: u32, h: u32, msaa: u32, bloom_on: bool) -> Targets {
@@ -165,10 +175,22 @@ fn create_targets(device: &Device, w: u32, h: u32, msaa: u32, bloom_on: bool) ->
         sample_count: msaa,
         dimension: TextureDimension::D2,
         format: DEPTH_FORMAT,
-        usage: TextureUsages::RENDER_ATTACHMENT,
+        // (the occlusion pass reads it back)
+        usage: TextureUsages::RENDER_ATTACHMENT | TextureUsages::TEXTURE_BINDING,
         view_formats: &[],
     });
     let depth_view = depth.create_view(&TextureViewDescriptor::default());
+    let ao = device.create_texture(&TextureDescriptor {
+        label: Some("ao"),
+        size: Extent3d { width: (w / 2).max(1), height: (h / 2).max(1), depth_or_array_layers: 1 },
+        mip_level_count: 1,
+        sample_count: 1,
+        dimension: TextureDimension::D2,
+        format: AO_FORMAT,
+        usage: TextureUsages::RENDER_ATTACHMENT | TextureUsages::TEXTURE_BINDING,
+        view_formats: &[],
+    });
+    let ao_view = ao.create_view(&TextureViewDescriptor::default());
     let mut bloom = vec![];
     if bloom_on {
         let (mut bw, mut bh) = (w / 2, h / 2);
@@ -191,7 +213,7 @@ fn create_targets(device: &Device, w: u32, h: u32, msaa: u32, bloom_on: bool) ->
             bh /= 2;
         }
     }
-    Targets { w, h, color_msaa, hdr_view, depth_view, bloom }
+    Targets { w, h, color_msaa, hdr_view, depth_view, bloom, ao_view }
 }
 
 impl Renderer {
@@ -240,7 +262,7 @@ impl Renderer {
         let ghost_inst = DynBuf::new(device, "ghost-inst", BufferUsages::VERTEX, 80 * 64);
         let part_buf = DynBuf::new(device, "particles", BufferUsages::VERTEX, 64 * 4096);
 
-        let post = build_post(device, &gpu.queue, &layouts, &lin_samp, &targets);
+        let post = build_post(device, &gpu.queue, &layouts, &pipes, &lin_samp, &targets);
         let mut r = Renderer {
             gpu,
             quality,
@@ -276,6 +298,7 @@ impl Renderer {
             capture: None,
             stats: RenderStats::default(),
             frame_index: 0,
+            debug_view: 0,
         };
         r.upload_meshes(meshes);
         r
@@ -413,7 +436,7 @@ impl Renderer {
     }
 
     fn rebuild_post(&mut self) {
-        self.post = build_post(&self.gpu.device, &self.gpu.queue, &self.layouts, &self.lin_samp, &self.targets);
+        self.post = build_post(&self.gpu.device, &self.gpu.queue, &self.layouts, &self.pipes, &self.lin_samp, &self.targets);
     }
 
     // ---- capture (debug / test hook) -------------------------------------------------
@@ -533,13 +556,27 @@ impl Renderer {
         let t = &self.targets;
         let cq = &self.quality;
         let post_u = PostU {
-            a: [1.0 / t.w as f32, 1.0 / t.h as f32, 0.0, 0.0],
+            a: [1.0 / t.w as f32, 1.0 / t.h as f32, if cq.ao { 0.78 } else { 0.0 }, if cq.ao { 0.4 } else { 0.0 }],
             b: [0.85, 1.22, if cq.bloom { 0.5 } else { 0.0 }, f.damage],
             c: [f.vignette, f.in_storm, f.time, if cq.msaa == 1 { 1.0 } else { 0.0 }],
             d: [t.w as f32, t.h as f32, 1.0 / self.gpu.config.width as f32, 1.0 / self.gpu.config.height as f32],
+            e: [f.rush.clamp(0.0, 1.0), if cq.ao { self.debug_view as f32 } else { 0.0 }, 0.0, 0.0],
         };
         queue.write_buffer(&self.post.composite.ubuf, 0, bytemuck::bytes_of(&post_u));
         queue.write_buffer(&self.post.capture_composite.ubuf, 0, bytemuck::bytes_of(&post_u));
+        if cq.ao {
+            // where the sun stands on screen, and how squarely the camera faces it (shafts only show looking its way)
+            let facing = cam.fwd.dot(sun);
+            let sun_uv = cam.project(cam.pos + sun * 1000.0).map(|n| [n.x * 0.5 + 0.5, 0.5 - n.y * 0.5]).unwrap_or([0.5, -1.0]);
+            let look = ((facing - 0.15) / 0.55).clamp(0.0, 1.0);
+            let ao_u = AoU {
+                a: [1.0 / t.w as f32, 1.0 / t.h as f32, cam.near, cam.tan_half_y()],
+                b: [cam.aspect, 0.85, 1.0, 95.0],
+                c: [sun_uv[0], sun_uv[1], look * look * (3.0 - 2.0 * look), f.time],
+                d: [t.w as f32, t.h as f32, 0.0, 0.0],
+            };
+            queue.write_buffer(&self.post.ao.ubuf, 0, bytemuck::bytes_of(&ao_u));
+        }
 
         let frame = match self.gpu.surface.get_current_texture() {
             CurrentSurfaceTexture::Success(f) | CurrentSurfaceTexture::Suboptimal(f) => f,
@@ -567,6 +604,20 @@ impl Renderer {
         }
         // ---- main scene ----
         self.scene_pass(&mut enc, f, &frustum, &mut stats, &main_props);
+        // ---- occlusion and sun shafts, from the depth the scene just wrote ----
+        if self.quality.ao {
+            let mut rp = enc.begin_render_pass(&RenderPassDescriptor {
+                label: Some("ao"),
+                color_attachments: &[Some(RenderPassColorAttachment { view: &self.targets.ao_view, depth_slice: None, resolve_target: None, ops: Operations { load: LoadOp::Clear(Color::WHITE), store: StoreOp::Store } })],
+                depth_stencil_attachment: None,
+                timestamp_writes: None,
+                occlusion_query_set: None,
+                multiview_mask: None,
+            });
+            rp.set_pipeline(&self.pipes.ao);
+            rp.set_bind_group(0, &self.post.ao.bg, &[]);
+            rp.draw(0..3, 0..1);
+        }
         // ---- bloom ----
         if !self.targets.bloom.is_empty() {
             let n = self.targets.bloom.len();
@@ -746,7 +797,7 @@ impl Renderer {
                 resolve_target: resolve,
                 ops: Operations { load: LoadOp::Clear(Color { r: 0.4, g: 0.6, b: 0.9, a: 1.0 }), store: if resolve.is_some() { StoreOp::Discard } else { StoreOp::Store } },
             })],
-            depth_stencil_attachment: Some(RenderPassDepthStencilAttachment { view: &t.depth_view, depth_ops: Some(Operations { load: LoadOp::Clear(0.0), store: StoreOp::Discard }), stencil_ops: None }),
+            depth_stencil_attachment: Some(RenderPassDepthStencilAttachment { view: &t.depth_view, depth_ops: Some(Operations { load: LoadOp::Clear(0.0), store: if self.quality.ao { StoreOp::Store } else { StoreOp::Discard } }), stencil_ops: None }),
             timestamp_writes: None,
             occlusion_query_set: None,
             multiview_mask: None,
@@ -890,7 +941,7 @@ fn dummy_tex(device: &Device, format: TextureFormat) -> TextureView {
     t.create_view(&TextureViewDescriptor::default())
 }
 
-fn build_post(d: &Device, q: &Queue, layouts: &Layouts, lin: &Sampler, t: &Targets) -> PostSet {
+fn build_post(d: &Device, q: &Queue, layouts: &Layouts, pipes: &Pipelines, lin: &Sampler, t: &Targets) -> PostSet {
     let mk = |src: &TextureView, other: &TextureView, label: &str| -> PostPass {
         let ubuf = d.create_buffer(&BufferDescriptor { label: Some(label), size: std::mem::size_of::<PostU>() as u64, usage: BufferUsages::UNIFORM | BufferUsages::COPY_DST, mapped_at_creation: false });
         let bg = d.create_bind_group(&BindGroupDescriptor {
@@ -901,9 +952,20 @@ fn build_post(d: &Device, q: &Queue, layouts: &Layouts, lin: &Sampler, t: &Targe
                 BindGroupEntry { binding: 1, resource: BindingResource::TextureView(src) },
                 BindGroupEntry { binding: 2, resource: BindingResource::TextureView(other) },
                 BindGroupEntry { binding: 3, resource: BindingResource::Sampler(lin) },
+                // (only the composite reads it; the bloom passes just need the slot filled)
+                BindGroupEntry { binding: 4, resource: BindingResource::TextureView(&t.ao_view) },
             ],
         });
         PostPass { ubuf, bg }
+    };
+    let ao = {
+        let ubuf = d.create_buffer(&BufferDescriptor { label: Some("ao"), size: std::mem::size_of::<AoU>() as u64, usage: BufferUsages::UNIFORM | BufferUsages::COPY_DST, mapped_at_creation: false });
+        let bg = d.create_bind_group(&BindGroupDescriptor {
+            label: Some("ao"),
+            layout: &pipes.ao_layout,
+            entries: &[BindGroupEntry { binding: 0, resource: ubuf.as_entire_binding() }, BindGroupEntry { binding: 1, resource: BindingResource::TextureView(&t.depth_view) }],
+        });
+        AoPass { ubuf, bg }
     };
     let mut passes = vec![];
     if !t.bloom.is_empty() {
@@ -923,7 +985,7 @@ fn build_post(d: &Device, q: &Queue, layouts: &Layouts, lin: &Sampler, t: &Targe
         }
     }
     let bloom_view = t.bloom.first().map(|b| &b.view).unwrap_or(&t.hdr_view);
-    PostSet { composite: mk(&t.hdr_view, bloom_view, "composite"), capture_composite: mk(&t.hdr_view, bloom_view, "composite-capture"), passes }
+    PostSet { composite: mk(&t.hdr_view, bloom_view, "composite"), capture_composite: mk(&t.hdr_view, bloom_view, "composite-capture"), passes, ao }
 }
 
 #[allow(clippy::too_many_arguments)]

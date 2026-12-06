@@ -606,9 +606,10 @@ pub(crate) fn audience(g: &Game, e: &Event, who: usize) -> bool {
         Event::HitConfirm { actor, .. } | Event::Hurt { actor, .. } => *actor == who,
         Event::Toast { actor, .. } => actor.is_none_or(|a| a == who),
         // their own steps are predicted on their machine
-        Event::Footstep { actor, pos, .. } | Event::Jump { actor, pos } | Event::Land { actor, pos, .. } => *actor != who && me.alive && near(*pos, 45.0),
+        Event::Footstep { actor, pos, .. } | Event::Jump { actor, pos } | Event::Land { actor, pos, .. } | Event::Slide { actor, pos, .. } | Event::Mantle { actor, pos } => *actor != who && me.alive && near(*pos, 45.0),
+        Event::ShieldBreak { actor, attacker, pos } => *actor == who || *attacker == Some(who) || near(*pos, 160.0),
         Event::Eliminated { .. } | Event::Victory { .. } | Event::StormPhase { .. } | Event::TreeFelled { .. } => true,
-        Event::Explosion { pos, .. } | Event::Impulse { pos } | Event::Boogie { pos } => near(*pos, 300.0),
+        Event::Explosion { pos, .. } | Event::Impulse { pos } | Event::Boogie { pos } | Event::Collapse { pos, .. } => near(*pos, 300.0),
         Event::Launch { pos, .. } | Event::TrapPlaced { pos, .. } => near(*pos, 160.0),
         Event::Shot { pos, .. } => near(*pos, SHOT_MARKER_RANGE),
         Event::Tracer { from, .. } => near(*from, 220.0),
@@ -657,6 +658,9 @@ pub fn move_state(a: &Actor) -> MoveState {
         anim_time: a.anim.time,
         launched: a.launched,
         boogie: a.boogie,
+        slide_t: a.slide_t,
+        slide_cd: a.slide_cd,
+        mantle: a.mantle,
     }
 }
 
@@ -725,6 +729,8 @@ pub fn actor_net(a: &Actor) -> ActorNet {
         build_mode: a.build_mode,
         emoting: a.emoting,
         glide_deployed: a.glide_deployed,
+        sliding: a.sliding(),
+        mantling: a.mantle.is_some(),
         pos: a.pos,
         vel: a.vel,
         yaw: a.yaw,
